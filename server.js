@@ -46,7 +46,7 @@
     }
     ['log', 'error', 'warn'].forEach(_wrap);
     setInterval(function () { ['log', 'error', 'warn'].forEach(_wrap); }, 2000);
-    try { _log.call(console, '📦 代码版本: 20261217-2315 · 公告界面升级·移动端设置修复·github清理'); } catch (e) {}
+    try { _log.call(console, '📦 代码版本: 20261226-0255 · 群聊修复·公告·磁盘统计·终测'); } catch (e) {}
     function _crashLog(kind, err) {
       var msg = (err && (err.stack || err.message)) || String(err);
       try { fs0.appendFileSync(path0.join(logDir, 'crash.log'), Buffer.from('[' + new Date().toLocaleString('zh-CN', { hour12: false }) + '] ' + kind + '\n' + String(msg).slice(0, 4000) + '\n\n', 'utf8')); } catch (e) {}
@@ -85,8 +85,7 @@
           console.warn('🧠 [内存] heap ' + mb(m.heapUsed) + 'MB / 总量 ' + mb(m.heapTotal) + 'MB / rss ' + mb(m.rss) + 'MB ⚠️ 偏高，接近上限有 OOM 风险');
           _lastMemLog = now;
         }
-        /* 常规内存日志已移除：避免每60秒刷屏，仅在 heap>700MB 时告警 */
-      } catch (e) {}
+              } catch (e) {}
     }, 15000);
   } catch (e) {}
 })();
@@ -1219,61 +1218,6 @@ function dshTunnelSetupGuide() {
   console.log('    再到 Cloudflare 面板改 DNS 记录，重新执行准备 4、5');
 }
 
-/* ---------------- Tailscale（免费固定域名 + 可信 HTTPS） ----------------
-   tailnet 内每台设备有固定的 https://机器名.tailnet.ts.net 域名，
-   由 Tailscale 自动用 Let's Encrypt 签发可信证书，浏览器无“不安全”警告。 */
-function dshTailscaleBin() {
-  var cands = [];
-  try { cands.push(path.join(process.env.ProgramFiles || 'C:\\Program Files', 'Tailscale', 'tailscale.exe')); } catch (e) {}
-  cands.push('C:\\Program Files\\Tailscale\\tailscale.exe');
-  cands.push('tailscale.exe');  /* 走 PATH */
-  for (var i = 0; i < cands.length; i++) {
-    try {
-      if (cands[i] === 'tailscale.exe') {
-        /* 用 where 检查 PATH */
-        var w = require('child_process').execSync('where tailscale', {
-          encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore']
-        });
-        if (w && w.trim()) return w.trim().split(/\r?\n/)[0];
-      } else if (fs.existsSync(cands[i])) return cands[i];
-    } catch (e) {}
-  }
-  return '';
-}
-function dshTailscaleRun(args, timeoutMs) {
-  try {
-    var bin = dshTailscaleBin();
-    if (!bin) return { ok: false, error: '未找到 tailscale.exe', notInstalled: true };
-    var out = require('child_process').execSync('"' + bin + '" ' + args, {
-      encoding: 'utf8', timeout: timeoutMs || 6000,
-      stdio: ['ignore', 'pipe', 'pipe']
-    });
-    return { ok: true, out: String(out || '') };
-  } catch (e) {
-    return { ok: false, error: (e && e.message) || '执行失败', out: String((e && e.stdout) || '') };
-  }
-}
-function dshTailscaleStatus() {
-  var bin = dshTailscaleBin();
-  if (!bin) return { installed: false };
-  var st = dshTailscaleRun('status --json', 5000);
-  var info = { installed: true, bin: bin, loggedIn: false, dnsName: '', tailnet: '', ips: [] };
-  if (st.ok) {
-    try {
-      var j = JSON.parse(st.out);
-      info.loggedIn = !!(j && (j.BackendState === 'Running' || j.Online));
-      var self = j && (j.Self || (j.Peer && j.Peer[j.SelfID]));
-      if (self) {
-        info.dnsName = self.DNSName ? String(self.DNSName).replace(/\.$/, '') : '';
-        var addr = self.Addresses || [];
-        for (var i = 0; i < addr.length; i++) info.ips.push(String(addr[i]));
-      }
-      if (j && j.CurrentTailnet) info.tailnet = j.CurrentTailnet.Name || '';
-    } catch (e) {}
-  }
-  return info;
-}
-
 /* ---------------- P1 上传魔数校验 ---------------- */
 var DSH_MAGIC = [
   { re: /^\.png$/i, sig: [[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]] },
@@ -1493,6 +1437,15 @@ function dshInit() {
     Math.max(5, dshT('filestoreCleanupMinutes')) * 60 * 1000));
   DSH.timers.push(setInterval(function () { try { dshIndexHistory(); } catch (e) {} },
     Math.max(1, dshT('archiveIndexMinutes')) * 60 * 1000));
+  /* ★ 深度内存/磁盘优化：每 6 小时对 SQLite 做增量 VACUUM，回收页碎片 */
+  DSH.timers.push(setInterval(function () {
+    try {
+      if (DSH.db) {
+        DSH.db.exec('PRAGMA incremental_vacuum;');
+        DSH.db.exec('PRAGMA wal_checkpoint(TRUNCATE);');
+      }
+    } catch (e) {}
+  }, 6 * 3600 * 1000));
   DSH.timers.push(setInterval(function () { try { dshRotateLogs(); } catch (e) {} }, 60 * 60 * 1000));
   /* ★ 内存优化：每 10 分钟主动 GC 一次（需 --expose-gc） */
   DSH.timers.push(setInterval(function () {
@@ -1548,8 +1501,6 @@ function _triggerFatalError(reason) {
 process.on('uncaughtException', function (err) {
   try {
     sysLog('error', '🚨 [未捕获异常] ' + ((err && err.message) || err), '🚨 [Uncaught Exception] ' + ((err && err.message) || err));
-    /* ★ 修复"登录完一直断开重连"循环：文件顶部处理器已捕获异常并让服务继续运行，
-       此处不再触发 3 分钟强制重启（历史上频繁误触发 → 客户端被踢/刷新 → 隧道断开） */
     crashLog('未捕获异常（服务继续运行，不重启）', err);
   } catch (e) {}
 });
@@ -1734,9 +1685,6 @@ function formatLogData(data, lang) {
   
   return parts.join(' | ');
 }
-
-/* ★ P0：三个重复的 filestore 清理定时器已合并为文件末尾的统一实现
-   （_unifiedFilestoreCleanup，含归档引用保护、owner 同步、结构化日志）。 */
 
 /* ★ Cloudflare Tunnel / 反向代理安全：
    - 默认不信任代理，避免攻击者伪造 X-Forwarded-For 绕过 IP 封禁
@@ -1938,7 +1886,17 @@ var PAGE_NAMES = {
   '/log': '版本日志',
   '/download': '下载中心',
   '/kf': '反馈中心',
-  '/root': 'Web 终端'
+  '/root': 'Web 终端',
+  '/ai': 'AI 助手',
+  '/all': '所有页面',
+  '/gy': '关于页',
+  '/jb': '举报中心',
+  '/lite': '轻量版',
+  '/mbti': 'MBTI 测试',
+  '/music': '音乐库',
+  '/notice': '公告页',
+  '/privacy': '隐私政策',
+  '/yingyong': '引用',
 };
 
 function _clientIp(req) {
@@ -2085,6 +2043,14 @@ try { if (!fs.existsSync(HISTORY_ARCHIVE_DIR)) fs.mkdirSync(HISTORY_ARCHIVE_DIR,
 catch (e) { console.error('❌ 创建 history_archive 目录失败:', e.message); }
 
 var MEMORY_HISTORY_KEEP = 500;
+/* ★ 深度内存优化：按会话数量动态下调内存保留上限（旧消息归档到磁盘，按需回源） */
+function _dynHistoryKeep() {
+  var n = (typeof messageHistory === 'object' && messageHistory)
+    ? Object.keys(messageHistory).length : 0;
+  if (n > 200) return 80;
+  if (n > 100) return 150;
+  return 300;
+}
 var _archiveCountCache = Object.create(null);
 
 function _archivePath(key) {
@@ -2351,9 +2317,6 @@ function _archiveLoadBefore(key, beforeMsgId, limit) {
 })();
 
 /* 启动时把已存在的超大会话一次性归档 */
-/* ★ 修复：原为立即执行函数，位于 messageHistory 声明之前，
-   Object.keys(undefined) 抛错（启动日志「初始归档失败」），功能从未生效。
-   改为具名函数，在 messageHistory 加载完成后调用。 */
 function _initialArchiveMigration() {
   try {
     var _moved = 0;
@@ -2362,8 +2325,9 @@ function _initialArchiveMigration() {
     for (var _ki = 0; _ki < _keys.length; _ki++) {
       var _key = _keys[_ki];
       var _arr = messageHistory[_key];
-      if (!Array.isArray(_arr) || _arr.length <= MEMORY_HISTORY_KEEP) continue;
-      var _over = _arr.length - MEMORY_HISTORY_KEEP;
+      var _keep = _dynHistoryKeep();
+      if (!Array.isArray(_arr) || _arr.length <= _keep) continue;
+      var _over = _arr.length - _keep;
       var _old = _arr.splice(0, _over);
       _archiveAppend(_key, _old);
       _moved += _over;
@@ -2377,12 +2341,8 @@ function _initialArchiveMigration() {
   }
 }
 
-
-
 /* ★ 优化：降低至 128KB，几乎把所有图片/音频都剥离到硬盘，大幅降低 Node 内存占用 */
 var FILE_STORE_THRESHOLD = 128 * 1024; 
-
-
 
 // 定期按 LRU 清理超出配额的用户的文件
 setInterval(function() {
@@ -2682,9 +2642,7 @@ try {
   console.error('⚠️ peer 模块未安装，请运行 npm install peer');
 }
 
-/* ★ 修复：隧道/反向代理下 socket 反复断开 —— Node 默认 keepAliveTimeout=5s，
-   cloudflared 连接池空闲超时 90s，会复用已被 Node 掐掉的连接 → 请求被 RST
-   （大响应/WS 升级尤其容易命中）。必须 keepAliveTimeout > 代理空闲超时。 */
+/* ★ 修复：隧道/反向代理下 socket 反复断开 */
 server.keepAliveTimeout = 120000;
 server.headersTimeout = 125000;
 const io = new Server(server, {
@@ -2692,14 +2650,8 @@ const io = new Server(server, {
   transports: ['websocket', 'polling'],
   maxHttpBufferSize: 100 * 1024 * 1024,
   perMessageDeflate: false,
-  /* ★ 性能：显式心跳，及时回收死连接释放内存 */
   pingInterval: 25000,
   pingTimeout: 20000,
-  /* ★ 修复：通过 Cloudflare 隧道（公网域名）访问时无法登录 ——
-     经隧道时 WebSocket 升级握手会失败（实测 WS ERROR），若服务端销毁升级连接
-     或客户端把失败当致命错误，socket.io 连接就会中断，登录消息发不出去。
-     ① 关闭 destroyUpgrade：升级失败时保留原 polling 连接，由客户端自动降级；
-     ② 放宽超时，慢速网络也能完成升级。 */
   destroyUpgrade: false,
   destroyUpgradeTimeout: 30000
 });
@@ -2712,7 +2664,6 @@ const F_GROUPS = path.join(DATA_DIR, 'groups.json');
 const F_STICKERS = path.join(DATA_DIR, 'stickers.json');
 const F_PROFILES = path.join(DATA_DIR, 'profiles.json');
 const F_CONFIG = path.join(DATA_DIR, 'config.json');
-/* ★ v0.43.0：公告栏数据（管理员在 /notice 设置，主界面与 /lite 弹窗展示） */
 const F_NOTICE = path.join(DATA_DIR, 'notice.json');
 var siteNotice = loadJSON(F_NOTICE, { text: '', author: '', time: 0, enabled: false, history: [] });
 if (!siteNotice || typeof siteNotice !== 'object') siteNotice = { text: '', author: '', time: 0, enabled: false, history: [] };
@@ -2865,7 +2816,6 @@ function _extractIpFromHeaders(headers, fallback, remoteIp) {
   return _agNormIp(fallback || 'unknown');
 }
 
-/* 已删除重复定义：保留后文更完整的 _getRealIp / _getRealIpFromSocket */
 
 function _getRealIp(req) {
   try {
@@ -3932,7 +3882,7 @@ function isValidNickname(name) {
       name === 'prototype' || name === 'hasOwnProperty') return false;
 
   var lowerName = String(name).toLowerCase();
-  var forbidden = ['test', 'null', 'undefined', 'system', 'wx_team', 'wx_pay', 'admin'];
+  var forbidden = ['test', 'null', 'undefined', 'system', 'sys_team', 'sys_pay', 'admin'];
   for (var i = 0; i < forbidden.length; i++) {
     if (lowerName.indexOf(forbidden[i]) !== -1) return false;
   }
@@ -4322,6 +4272,8 @@ function _readonlyScheduleActive(s, nowDate) {
 }
 
 function _anyReadonlyScheduleActive(nowDate) {
+  /* ★ 自动调度总开关：关闭时保留规则但全部不生效 */
+  if (config.readonlyAutoEnabled === false) return false;
   var arr = Array.isArray(config.readonlySchedules) ? config.readonlySchedules : [];
   for (var i = 0; i < arr.length; i++) {
     if (_readonlyScheduleActive(arr[i], nowDate)) return true;
@@ -4462,6 +4414,87 @@ function removePushSubscription(userId, endpoint) {
 
 var _groupPushCooldown = Object.create(null);
 
+var F_UID_COUNTER = path.join(DATA_DIR, 'uid_counter.json');
+var F_UID_MIGRATED = path.join(DATA_DIR, 'uid_migrated.json');
+var uidCounter = 0;
+(function migrateLegacyUidsOnDiskOnce() {
+  try {
+    if (loadJSON(F_UID_MIGRATED, { done: false }).done === true) {
+      uidCounter = Math.max(0, parseInt(loadJSON(F_UID_COUNTER, { next: 0 }).next, 10) || 0);
+      return;
+    }
+    var _users = loadJSON(F_USERS, {});
+    var entries = [];
+    for (var _n in _users) {
+      if (!_users.hasOwnProperty(_n)) continue;
+      var _r = _users[_n];
+      if (!_r || !_r.id) continue;
+      if (_r.id === 'SYSTEM' || _r.id === 'sys_team' || _r.id === 'sys_pay') continue;
+      entries.push({ name: _n, rec: _r, createdAt: Number(_r.createdAt) || 0, oldId: String(_r.id) });
+    }
+    entries.sort(function (a, b) {
+      if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+      return String(a.name).localeCompare(String(b.name), 'zh');
+    });
+    var uidMap = {};
+    for (var i = 0; i < entries.length; i++) {
+      var newId = String(i + 1).padStart(10, '0');
+      uidMap[entries[i].oldId] = newId;
+      entries[i].rec.id = newId;
+    }
+    uidCounter = entries.length;
+    saveJSONNow(F_USERS, _users);
+    saveJSONNow(F_UID_COUNTER, { next: uidCounter });
+    function _rep(s) {
+      if (typeof s !== 'string') return s;
+      if (Object.prototype.hasOwnProperty.call(uidMap, s)) return uidMap[s];
+      var out = s;
+      for (var old in uidMap) {
+        if (!Object.prototype.hasOwnProperty.call(uidMap, old)) continue;
+        if (out.indexOf(old) !== -1 && /^(private|group)_/.test(out)) out = out.split(old).join(uidMap[old]);
+      }
+      return out;
+    }
+    function _walk(obj, depth) {
+      if (!obj || typeof obj !== 'object' || depth > 15) return;
+      if (Array.isArray(obj)) {
+        for (var i = 0; i < obj.length; i++) {
+          if (typeof obj[i] === 'string') obj[i] = _rep(obj[i]);
+          else _walk(obj[i], depth + 1);
+        }
+        return;
+      }
+      var keys = Object.keys(obj);
+      for (var k = 0; k < keys.length; k++) {
+        var ok = keys[k], nk = _rep(ok), v = obj[ok];
+        if (typeof v === 'string') obj[ok] = _rep(v);
+        else _walk(v, depth + 1);
+        if (nk !== ok) { try { if (!Object.prototype.hasOwnProperty.call(obj, nk)) obj[nk] = v; delete obj[ok]; } catch (e2) {} }
+      }
+    }
+    var names = fs.readdirSync(DATA_DIR), migrated = 0;
+    for (var fi = 0; fi < names.length; fi++) {
+      var nm = names[fi];
+      if (!/\.json(\.br)?$/.test(nm) || nm === 'uid_migrated.json' || nm === 'uid_counter.json' || nm === 'config.json' || nm === 'users.json') continue;
+      var full = path.join(DATA_DIR, nm);
+      var base = full.replace(/\.br$/, '');
+      try {
+        var obj = loadJSON(base, null);
+        if (!obj) continue;
+        var before = JSON.stringify(obj);
+        _walk(obj, 0);
+        var after = JSON.stringify(obj);
+        if (before !== after) { saveJSONNow(base, obj); migrated++; }
+      } catch (eF) {}
+    }
+    /* ★ map 用「新→旧」另存一份，避免后续任何替换破坏原始映射 */
+    var reverseMap = {};
+    for (var _ok0 in uidMap) if (uidMap.hasOwnProperty(_ok0)) reverseMap[uidMap[_ok0]] = _ok0;
+    saveJSONNow(F_UID_MIGRATED, { done: true, at: Date.now(), count: entries.length, files: migrated, map: uidMap, originalMap: reverseMap });
+    console.log('🆔 一次性 UID 迁移完成：' + entries.length + ' 用户 → 0000000001..，更新 ' + migrated + ' 个数据文件');
+  } catch (e) { console.error('⚠️ UID 迁移失败:', e && e.message); }
+})();
+
 var messageHistory = loadJSON(F_HISTORY, {});
 /* 会话消息 msgId 索引（内存用，不持久化）：WeakMap<historyArray, Set<msgId>> */
 var _historyIndex = new WeakMap();
@@ -4494,7 +4527,6 @@ try { _initialArchiveMigration(); } catch (e) {
   } catch (e) { console.warn('⚠️ 回填消息时间戳失败:', e.message); }
 })();
 
-/* 已删除重复的 ts 回填 IIFE（功能等价于上方第一份） */
 var persistentUsers = loadJSON(F_USERS, {});
 
 (function cleanupTestAccounts() {
@@ -4514,44 +4546,6 @@ var persistentUsers = loadJSON(F_USERS, {});
 })();
 var persistentStickers = loadJSON(F_STICKERS, {});
 var persistentProfiles = loadJSON(F_PROFILES, {});
-
-(function fixLegacyUserTimes() {
-  try {
-    var _changed = false;
-    var _defaultTs = Date.now();
-
-    try {
-      if (fs.existsSync(F_USERS)) {
-        var _stat = fs.statSync(F_USERS);
-        if (_stat.mtimeMs && _stat.mtimeMs > 0) {
-          _defaultTs = Math.floor(_stat.mtimeMs);
-        }
-      }
-    } catch (e) {}
-
-    for (var _k in persistentUsers) {
-      if (!persistentUsers.hasOwnProperty(_k)) continue;
-      var _u = persistentUsers[_k];
-      if (!_u || typeof _u !== 'object') continue;
-
-      if (typeof _u.createdAt !== 'number' || _u.createdAt <= 0) {
-        _u.createdAt = _defaultTs;
-        _changed = true;
-      }
-      if (typeof _u.lastActive !== 'number' || _u.lastActive <= 0) {
-        _u.lastActive = _u.createdAt; // 最后一次活跃暂定为和注册一样
-        _changed = true;
-      }
-    }
-
-    if (_changed) {
-      saveJSON(F_USERS, persistentUsers);
-      console.log('🛠️ 已为老用户补全注册时间 / 活跃时间记录');
-    }
-  } catch (e) {
-    console.error('⚠️ 修复老用户时间记录失败:', e.message);
-  }
-})();
 
 var moments = loadJSON(F_MOMENTS, []);
 if (!Array.isArray(moments)) moments = [];
@@ -5679,14 +5673,14 @@ function pushWxPayNotice(userId, content, opts) {
     if (!userId) return;
     var user = getUserById(userId);
     if (!user) return;
-    var key = getHistoryKey('private', userId, 'wx_pay');
+    var key = getHistoryKey('private', userId, 'sys_pay');
     /* ★ 用户手动清空后 10 分钟内不自动回填系统通知 */
     try {
       var _clr = global.__clearedSessions && global.__clearedSessions[key];
       if (_clr && Date.now() - _clr < 10 * 60 * 1000) return;
     } catch (eC) {}
     var msg = {
-      from: 'wx_pay',
+      from: 'sys_pay',
       fromName: '聊天支付',
       to: userId,
       content: content,
@@ -5748,8 +5742,7 @@ function trimSystemMessages(sessionKey, markerField, maxKeep) {
   }
 }
 
-/* ★ 聊天支付会话专用裁剪：只裁指定 noticeType 的系统消息，保留最近 maxKeep 条，
-   其余普通聊天消息与其它类型通知原样保留。 */
+/* ★ 聊天支付会话专用裁剪 */
 function _trimWxPayMessages(sessionKey, noticeType, maxKeep) {
   try {
     var arr = messageHistory[sessionKey];
@@ -5956,17 +5949,23 @@ function pushExpResult(socket, expRes, reason) {
 var _DEFAULT_PAT_TEMPLATE = { pre: '拍', mid: '拍', suf: '' };
 
 /* 服务端：判断是否系统内置账号（与客户端同名函数逻辑保持一致） */
+/* ★ 旧系统用户 uid 兼容映射（历史聊天记录中可能仍含 wx_team / wx_pay） */
+function normSysUid(id) {
+  if (id === 'wx_team') return 'sys_team';
+  if (id === 'wx_pay') return 'sys_pay';
+  return id;
+}
 function isSystemUserId(id) {
   if (id == null) return false;
-  var s = String(id);
-  if (s === 'wx_team' || s === 'wx_pay' || s === 'SYSTEM') return true;
+  var s = String(normSysUid(id));
+  if (s === 'sys_team' || s === 'sys_pay' || s === 'SYSTEM') return true;
   if (s.toLowerCase() === 'system') return true;
   return false;
 }
 
 var SYSTEM_USERS = {
-  wx_team: {
-    id: 'wx_team', name: '聊天团队',
+  sys_team: {
+    id: 'sys_team', name: '聊天团队',
     level: 1000, vip: true, isAdmin: false, muted: false,
     verified: '聊天团队 官方账号', presence: 'online', isSystem: true,
     profile: {
@@ -5976,8 +5975,8 @@ var SYSTEM_USERS = {
       patTemplate: { pre: '拍', mid: '拍', suf: '' }
     }
   },
-  wx_pay: {
-    id: 'wx_pay', name: '聊天支付',
+  sys_pay: {
+    id: 'sys_pay', name: '聊天支付',
     level: 1000, vip: true, isAdmin: false, muted: false,
     verified: '聊天支付 官方账号', presence: 'online', isSystem: true,
     profile: {
@@ -6056,7 +6055,7 @@ var MAX_GROUP_CALL_PARTICIPANTS = 6;
 
       var memberSet = new Set(_members);
 
-      ['SYSTEM', 'system', 'wx_team', 'wx_pay'].forEach(function(sysId) {
+      ['SYSTEM', 'system', 'sys_team', 'sys_pay'].forEach(function(sysId) {
         memberSet.delete(sysId);
       });
 
@@ -6068,6 +6067,7 @@ var MAX_GROUP_CALL_PARTICIPANTS = 6;
         id: g.id, name: g.name, owner: g.owner,
         members: memberSet,
         titles: g.titles || {},
+        perms: g.perms || {}, /* ★ 群权限加载 */
         announcement: g.announcement || '',
         announcements: (function() {
           var arr = g.announcements || [];
@@ -6096,6 +6096,38 @@ var MAX_GROUP_CALL_PARTICIPANTS = 6;
       console.error('⚠️ 群组加载失败:', g.id, e.message);
     }
   }
+
+  /* ★ 全站共同聊天群：固定 gid，成员为全站用户，不可退出/解散，默认免打扰 */
+  (function ensureGlobalChatGroup() {
+    var GID = 'global_chat';
+    var allMembers = new Set(['sys_team', 'sys_pay', 'SYSTEM']);
+    try {
+      for (var _n in persistentUsers) {
+        if (persistentUsers.hasOwnProperty(_n) && persistentUsers[_n] && persistentUsers[_n].id) {
+          allMembers.add(String(persistentUsers[_n].id));
+        }
+      }
+    } catch (e) {}
+    var gg = groupMap.get(GID);
+    if (!gg) {
+      gg = {
+        id: GID, name: '🌐 全站共同聊天', owner: 'SYSTEM',
+        members: allMembers, titles: {}, perms: {},
+        announcement: '欢迎来到全站共同聊天！本群成员为所有用户，无法退出。',
+        announcements: [], muted: {}, allMuted: false,
+        files: [], albums: [], votes: [], disbanded: false,
+        isGlobalChat: true, createdAt: Date.now()
+      };
+      groupMap.set(GID, gg);
+      saveGroups();
+    } else {
+      gg.isGlobalChat = true;
+      gg.name = '🌐 全站共同聊天';
+      gg.disbanded = false;
+      allMembers.forEach(function (u) { gg.members.add(u); });
+      saveGroups();
+    }
+  })();
 
   console.log('📦 已加载群组:', groupMap.size, '个');
 })();
@@ -6331,9 +6363,6 @@ var netSamples = {};
 
 console.log('🏷️ 已加载扩展数据层（标签/设备/定时/自动回复/群动态/关键词/快捷键/时间段主题）');
 
-/* ★ 修复：这三个「连续聊天徽章」函数属于浏览器客户端，却误落在服务端作用域。
-   已移入下方 HTML 客户端代码块（setupSocketEvents 之前），服务端不再引用 document/state。 */
-
 var _scheduledTimer = setInterval(function () {
   try {
     var now = Date.now();
@@ -6346,8 +6375,6 @@ var _scheduledTimer = setInterval(function () {
         var task = list[i];
         if (task.sendAt <= now) {
           var user = getUserById(uid);
-          /* ★ 修复：原来 user.online 为 false 时任务仍被 splice 删除 → 消息永久丢失。
-             现在离线用户的定时消息保留最多 24 小时，上线后补发。 */
           if (!user) {
             /* 账号已不存在，清理任务 */
             list.splice(i, 1); anyChanged = true; continue;
@@ -6437,6 +6464,39 @@ function matchAutoReply(userId, text) {
     if (r.matchAll && matched) return r.reply || '';
   }
   return null;
+}
+
+/* ★ 群通知：仅群主可见的成员进出群提示 */
+/* ★ 微信风格系统消息：成员进群/退群写入群历史并广播给所有成员 */
+function pushGroupSystemMessage(groupId, text, kind) {
+  try {
+    var g = getGroupById(groupId);
+    if (!g || !g.members) return;
+    var msg = {
+      groupId: String(groupId), from: 'SYSTEM', fromName: '系统',
+      content: text, time: new Date().toLocaleString('zh-CN', { hour12: false }),
+      msgId: generateId(), type: 'text', isSystemNotice: true,
+      systemNoticeKind: kind || 'info',
+      recalled: false, recalledBy: null, readUsers: []
+    };
+    var key = getHistoryKey('group', groupId);
+    saveMessage('group', key, msg);
+    g.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) emitToUser(uid, 'group-message', msg);
+    });
+  } catch (e) {}
+}
+
+function notifyGroupOwner(groupId, text, kind) {
+  try {
+    var g = getGroupById(groupId);
+    if (!g || !g.owner) return;
+    var owner = getUserById(g.owner);
+    if (owner) emitToUser(owner.id, 'group-owner-notice', {
+      groupId: String(groupId), groupName: g.name || '', text: String(text).slice(0, 200), kind: kind || 'info', time: Date.now()
+    });
+  } catch (e) {}
 }
 
 function addGroupActivity(groupId, action, actorId, actorName, target, extra) {
@@ -6592,6 +6652,7 @@ function saveGroups(now) {
       id: g.id, name: g.name, owner: g.owner,
       members: Array.from(g.members),
       titles: g.titles || {},
+      perms: g.perms || {}, /* ★ 群权限必须落盘 */
       announcement: g.announcement || '',
       announcements: g.announcements || [], /* ★ 落盘时必须保存 */
       muted: g.muted || {},
@@ -6602,12 +6663,40 @@ function saveGroups(now) {
       disbanded: !!g.disbanded,
       disbandedAt: g.disbandedAt || 0,
       disbandedBy: g.disbandedBy || '',
-      disbandedByName: g.disbandedByName || ''
+      disbandedByName: g.disbandedByName || '',
+      isGlobalChat: !!g.isGlobalChat
     });
   });
   if (now) saveJSONNow(F_GROUPS, arr); else saveJSON(F_GROUPS, arr);
 }
 
+/* ★ 注册 UID 排队 + 去重：同步自增，遇已占用则继续递增 */
+var _uidQueue = [];
+var _uidBusy = false;
+function _uidTaken(id) {
+  for (var _n in persistentUsers) {
+    if (persistentUsers.hasOwnProperty(_n) && persistentUsers[_n] && String(persistentUsers[_n].id) === id) return true;
+  }
+  return false;
+}
+function allocateUid(cb) {
+  _uidQueue.push(cb);
+  if (_uidBusy) return;
+  _uidBusy = true;
+  function _drain() {
+    if (!_uidQueue.length) { _uidBusy = false; return; }
+    var fn = _uidQueue.shift(), id = '';
+    for (var _try = 0; _try < 100000; _try++) {
+      uidCounter++;
+      id = String(uidCounter).padStart(10, '0');
+      if (!_uidTaken(id)) break;
+    }
+    try { saveJSONNow(F_UID_COUNTER, { next: uidCounter }); } catch (e) {}
+    try { fn(id); } catch (e) {}
+    setTimeout(_drain, 0);
+  }
+  _drain();
+}
 function generateId() {
   var base = String(Date.now());
   if (base.length > 7) base = base.slice(-7);
@@ -6657,7 +6746,7 @@ function verifySecret(text, stored) {
   if (isLegacyHash(stored)) {
     var old = crypto.createHash('sha256')
       .update('lanchat::secret::' + pw).digest('hex');
-    var okOld = safeCompare(old, stored);
+    var okOld = safeCompare(old, String(stored).toLowerCase());
     return { ok: okOld, upgrade: okOld };
   }
   return { ok: false, upgrade: false };
@@ -6671,6 +6760,11 @@ function verifySecretAny(input, stored) {
   if (!looksLikeSha256Hex(input)) {
     var r2 = verifySecret(crypto.createHash('sha256').update('lanchat::secret::' + String(input)).digest('hex'), stored);
     if (r2.ok) return { ok: true, upgrade: r2.upgrade, used: input };
+  }
+  /* ★ 修复：大写 hex 也按 SHA-256 值再试一次（统一小写） */
+  if (looksLikeSha256Hex(input)) {
+    var r3 = verifySecret(String(input).toLowerCase(), stored);
+    if (r3.ok) return { ok: true, upgrade: r3.upgrade, used: String(input).toLowerCase() };
   }
   return { ok: false, upgrade: false, used: '' };
 }
@@ -6886,7 +6980,8 @@ setTimeout(function () {
 }, 3000);
 
 function looksLikeSha256Hex(s) {
-  return typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
+  /* ★ 修复：部分设备 crypto.subtle 输出大写十六进制，必须大小写不敏感 */
+  return typeof s === 'string' && /^[0-9a-f]{64}$/i.test(s);
 }
 function genVerifyCode() {
   return String(Math.floor(100000 + Math.random() * 900000));
@@ -7020,6 +7115,109 @@ function _rejectWithRestriction(socket, action, eventName) {
 }
 function getGroupById(gid) { return groupMap.get(gid) || null; }
 
+/* ===== ★ 好友体系（v0.49.0） =====
+   数据：files/friends.json { lists, requests, autoAccept }
+   兼容：旧版本双方已有私聊记录即视为好友；系统用户不受限制。 */
+var F_FRIENDS = path.join(DATA_DIR, 'friends.json');
+var friendData = loadJSON(F_FRIENDS, { lists: {}, requests: {}, autoAccept: {} });
+if (!friendData || typeof friendData !== 'object') friendData = {};
+if (!friendData.lists || typeof friendData.lists !== 'object') friendData.lists = {};
+if (!friendData.requests || typeof friendData.requests !== 'object') friendData.requests = {};
+if (!friendData.autoAccept || typeof friendData.autoAccept !== 'object') friendData.autoAccept = {};
+/* ★ 好友体系总开关（仅命令行 friends on|off 切换，关闭时保留全部好友数据） */
+if (typeof friendData.enabled !== 'boolean') friendData.enabled = true;
+function friendsEnabled() { return friendData.enabled !== false; }
+function saveFriends() { saveJSONNow(F_FRIENDS, friendData); }
+/* ★ 仅本次旧版兼容迁移：一次性把「有头像用户」互相设为好友（已迁移过则不再执行）。
+   排除：无头像用户（其中 0695998194 / 5847362941 与系统用户仍保留好友关系不受此限）、系统用户。 */
+(function migrateLegacyFriendsOnce() {
+  if (friendData.legacyMigrated === true) return;
+  friendData.legacyMigrated = true;
+  try {
+    var _ids = [];
+    for (var _n in persistentUsers) {
+      if (!persistentUsers.hasOwnProperty(_n)) continue;
+      var _r = persistentUsers[_n];
+      if (!_r || !_r.id) continue;
+      var _av = (_r.profile && _r.profile.avatar) ||
+        (persistentProfiles && persistentProfiles[_r.name] && persistentProfiles[_r.name].avatar) ||
+        (persistentProfiles && persistentProfiles[_r.id] && persistentProfiles[_r.id].avatar) || '';
+      _ids.push({ id: String(_r.id), avatar: !!_av });
+    }
+    for (var i = 0; i < _ids.length; i++) {
+      for (var j = i + 1; j < _ids.length; j++) {
+        var a = _ids[i], b = _ids[j];
+        if (isSystemUserId(a.id) || isSystemUserId(b.id)) continue;
+        /* 无头像用户不自动互加；但 0695998194 / 5847362941 例外仍按头像规则外的白名单处理 */
+        var _white = { '0695998194': true, '5847362941': true };
+        if (!a.avatar && !_white[a.id]) continue;
+        if (!b.avatar && !_white[b.id]) continue;
+        var la = _fList(a.id), lb = _fList(b.id);
+        if (la.indexOf(b.id) === -1) la.push(b.id);
+        if (lb.indexOf(a.id) === -1) lb.push(a.id);
+      }
+    }
+    saveFriends();
+    console.log('🤝 已完成一次性旧版好友兼容迁移');
+  } catch (e) {}
+})();
+function _fList(uid) {
+  if (!Array.isArray(friendData.lists[uid])) friendData.lists[uid] = [];
+  return friendData.lists[uid];
+}
+function _fReq(uid) {
+  if (!Array.isArray(friendData.requests[uid])) friendData.requests[uid] = [];
+  return friendData.requests[uid];
+}
+function isFriend(uid1, uid2) {
+  if (!uid1 || !uid2) return false;
+  if (!friendsEnabled()) return true; /* 关闭好友体系时全部放行 */
+  if (uid1 === uid2) return true;
+  if (isSystemUserId(uid1) || isSystemUserId(uid2)) return true;
+  var a = _fList(uid1), b = _fList(uid2);
+  if (a.indexOf(uid2) !== -1 || b.indexOf(uid1) !== -1) return true;
+  /* 旧版本兼容：双方已有私聊消息记录 → 视为已互为好友 */
+  try {
+    var key = getHistoryKey('private', uid1, uid2);
+    var arr = messageHistory[key];
+    if (Array.isArray(arr) && arr.length > 0) return true;
+  } catch (e) {}
+  return false;
+}
+function addFriendPair(uid1, uid2) {
+  if (!uid1 || !uid2 || uid1 === uid2) return;
+  var a = _fList(uid1), b = _fList(uid2);
+  if (a.indexOf(uid2) === -1) a.push(uid2);
+  if (b.indexOf(uid1) === -1) b.push(uid1);
+  /* 清除双方待处理申请 */
+  var ra = _fReq(uid1), rb = _fReq(uid2);
+  friendData.requests[uid1] = ra.filter(function(x){ return !x || x.from !== uid2; });
+  friendData.requests[uid2] = rb.filter(function(x){ return !x || x.from !== uid1; });
+  saveFriends();
+}
+function friendSnapshot(uid) {
+  var list = _fList(uid).filter(function(u){ return u !== uid && (!!persistentUsers[u] || isSystemUserId(u)); });
+  var reqs = _fReq(uid).filter(function(x){ return x && x.from; });
+  /* ★ 已发出的好友申请（其它用户 requests 中 from===uid） */
+  var sent = [];
+  for (var _to in friendData.requests) {
+    if (!friendData.requests.hasOwnProperty(_to) || _to === uid) continue;
+    var _arr = friendData.requests[_to];
+    if (!Array.isArray(_arr)) continue;
+    for (var _i = 0; _i < _arr.length; _i++) {
+      if (_arr[_i] && _arr[_i].from === uid) { sent.push(_to); break; }
+    }
+  }
+  return {
+    friends: list,
+    requests: reqs,
+    sentRequests: sent,
+    autoAccept: friendData.autoAccept[uid] === true,
+    enabled: friendsEnabled(),
+    _ts: Date.now()
+  };
+}
+
 function getHistoryKey(type, id1, id2) {
   if (type === 'private') {
     var ids = [id1, id2].sort();
@@ -7054,8 +7252,9 @@ function saveMessage(type, key, msg) {
   history.push(msg);
   if (msg.msgId) _idx.add(msg.msgId);
   /* 超过内存阈值 → 溢出部分归档到磁盘（不丢数据） */
-  if (history.length > MEMORY_HISTORY_KEEP) {
-    var _over2 = history.length - MEMORY_HISTORY_KEEP;
+  var _keep2 = _dynHistoryKeep();
+  if (history.length > _keep2) {
+    var _over2 = history.length - _keep2;
     var _oldMsgs = history.splice(0, _over2);
     if (_idx) { for (var _oi = 0; _oi < _oldMsgs.length; _oi++) { if (_oldMsgs[_oi] && _oldMsgs[_oi].msgId) _idx.delete(_oldMsgs[_oi].msgId); } }
     _archiveAppend(key, _oldMsgs);
@@ -7135,7 +7334,7 @@ function getUserHistory(userId) {
     var live = getUserById(oneId);
     if (live) {
       var _rec = persistentUsers[live.name];
-      var _isSys = (live.id === 'system' || live.id === 'wx_pay') ||
+      var _isSys = (live.id === 'system' || live.id === 'sys_pay') ||
         !!(_rec && _rec.isSystem);
       peers[oneId] = {
         id: live.id, name: live.name,
@@ -7160,7 +7359,8 @@ function emitToUser(userId, event, data) {
     data = data.map(function (g) {
       var mi = {};
       if (g.memberInfo) Object.keys(g.memberInfo).forEach(function (k) { var m = g.memberInfo[k]; mi[k] = { name: m.name, online: !!m.online }; });
-      return { id: g.id, name: g.name, owner: g.owner, members: g.members || [], memberInfo: mi };
+      return { id: g.id, name: g.name, owner: g.owner, members: g.members || [], memberInfo: mi,
+        perms: g.perms || {}, announcement: g.announcement || '', announcements: g.announcements || [] };
     });
   }
   io.to('user:' + userId).emit(event, data);
@@ -7177,7 +7377,7 @@ function sanitizeVerifiedForUser(id, verified) {
   var v = String(verified || '');
   if (!v) return '';
   var _idLow = String(id || '').toLowerCase();
-  if (_idLow === 'system' || _idLow === 'wx_team' || _idLow === 'wx_pay') {
+  if (_idLow === 'system' || _idLow === 'sys_team' || _idLow === 'sys_pay') {
     return v;
   }
   if (SYSTEM_VERIFIED_TEXTS.indexOf(v) !== -1) return '';
@@ -7259,9 +7459,11 @@ function broadcastGroupList(userId) {
   groupMap.forEach(function (g) {
     if (g.members.has(userId) || g.owner === userId) {
       var memberInfo = {};
+      /* ★ 清理已失效成员（UID 迁移/删号残留），避免全站群显示空账号 */
+      var _dead = [];
       g.members.forEach(function (mid) {
         var mu = getUserById(mid);
-        if (!mu) return;
+        if (!mu) { _dead.push(mid); return; }
         memberInfo[mid] = {
           id: mu.id,
           name: mu.name,
@@ -7275,10 +7477,12 @@ function broadcastGroupList(userId) {
           profile: mu.profile || null
         };
       });
+      for (var _di = 0; _di < _dead.length; _di++) g.members.delete(_dead[_di]);
       groups.push({
         id: g.id, name: g.name, owner: g.owner,
         members: Array.from(g.members),
         titles: g.titles || {},
+        perms: g.perms || {}, /* ★ 下发群权限 */
         announcement: g.announcement || '',
         announcements: g.announcements || [], /* ★ 必须下发多公告数组 */
         muted: g.muted || {},
@@ -7619,8 +7823,43 @@ function deleteUserAccount(targetName, operatorName) {
 
 (function initSystemUsers() {
   try {
+    /* ★ 一次性迁移：把持久化数据中的旧系统 uid 换成新 uid（wx_team→sys_team, wx_pay→sys_pay） */
+    (function migrateOldSysUid() {
+      var _map = { 'wx_team': 'sys_team', 'wx_pay': 'sys_pay' };
+      try {
+        if (persistentUsers['wx_team']) {
+          persistentUsers['sys_team'] = persistentUsers['sys_team'] || persistentUsers['wx_team'];
+          persistentUsers['sys_team'].id = 'sys_team';
+          delete persistentUsers['wx_team'];
+          saveUsers();
+        }
+        if (persistentUsers['wx_pay']) {
+          persistentUsers['sys_pay'] = persistentUsers['sys_pay'] || persistentUsers['wx_pay'];
+          persistentUsers['sys_pay'].id = 'sys_pay';
+          delete persistentUsers['wx_pay'];
+          saveUsers();
+        }
+      } catch (e) {}
+      try {
+        var _changed = false;
+        for (var _k in messageHistory) {
+          if (!Object.prototype.hasOwnProperty.call(messageHistory, _k)) continue;
+          var _arr = messageHistory[_k];
+          if (!Array.isArray(_arr)) continue;
+          for (var _m = 0; _m < _arr.length; _m++) {
+            var _msg = _arr[_m];
+            if (!_msg) continue;
+            if (_msg.from && _map[_msg.from]) { _msg.from = _map[_msg.from]; _changed = true; }
+            if (_msg.to && _map[_msg.to]) { _msg.to = _map[_msg.to]; _changed = true; }
+            if (_msg.fromName === '微信团队') { _msg.fromName = '聊天团队'; _changed = true; }
+            if (_msg.fromName === '微信支付') { _msg.fromName = '聊天支付'; _changed = true; }
+          }
+        }
+        if (_changed) saveHistoryNow();
+      } catch (e2) {}
+    })();
     if (persistentUsers['聊天团队'] && persistentUsers['聊天团队'].id === 'system') {
-      persistentUsers['聊天团队'].id = 'wx_team';
+      persistentUsers['聊天团队'].id = 'sys_team';
     }
     if (persistentProfiles['聊天团队']) {
       delete persistentProfiles['聊天团队'];
@@ -7658,7 +7897,7 @@ function deleteUserAccount(targetName, operatorName) {
         var r = persistentUsers[k];
         if (!r || !r.verified) continue;
         var _idLow = String(r.id || '').toLowerCase();
-        if (_idLow === 'system' || _idLow === 'wx_team' || _idLow === 'wx_pay') continue;
+        if (_idLow === 'system' || _idLow === 'sys_team' || _idLow === 'sys_pay') continue;
         if (_sysTexts.indexOf(String(r.verified)) !== -1) {
           console.log('🧹 清理 ' + (r.name || k) + ' 上残留的系统认证文本："' +
             r.verified + '"');
@@ -9497,9 +9736,10 @@ html.is-pc .sidebar-refresh-btn{ display:none !important; }
   display:none;
   position:relative;
   align-items:center;
-  justify-content:center;
+  justify-content:space-between;
+  gap:6px;
   min-height:46px;
-  padding:8px 56px 8px 16px;
+  padding:8px 12px 8px 16px;
   background:var(--wx-bg-nav, var(--bg-sidebar));
   border-bottom:1px solid var(--wx-line, var(--border-sidebar));
   flex-shrink:0;
@@ -9524,10 +9764,9 @@ html.is-pc .mobile-sidebar-header{ display:none !important; }
 }
 
 .mobile-sidebar-search{
-  position:absolute;
-  right:54px;
-  top:50%;
-  transform:translateY(-50%);
+  position:static;
+  flex:none;
+  order:3;
   width:34px;
   height:34px;
   border:none;
@@ -9545,13 +9784,12 @@ html.is-pc .mobile-sidebar-header{ display:none !important; }
   -webkit-tap-highlight-color:transparent;
 }
 .mobile-sidebar-search:hover{ background:rgba(30,136,229,.24); }
-.mobile-sidebar-search:active{ transform:translateY(-50%) scale(.92); }
+.mobile-sidebar-search:active{ transform:scale(.92); }
 
 .mobile-sidebar-newgroup{
-  position:absolute;
-  right:12px;
-  top:50%;
-  transform:translateY(-50%);
+  position:static;
+  flex:none;
+  order:4;
   width:34px;
   height:34px;
   border:none;
@@ -9572,7 +9810,7 @@ html.is-pc .mobile-sidebar-header{ display:none !important; }
   -webkit-tap-highlight-color:transparent;
 }
 .mobile-sidebar-newgroup:hover{ filter:brightness(1.06); }
-.mobile-sidebar-newgroup:active{ transform:translateY(-50%) scale(.92); }
+.mobile-sidebar-newgroup:active{ transform:scale(.92); }
 
 .sidebar-newgroup-btn{ display:none !important; }
 
@@ -20077,7 +20315,7 @@ html.is-watch .call-mute-badge{width:22px;height:22px;font-size:11px}
   animation:reconnectFadeIn .35s ease;
 }
 .reconnect-overlay.show{display:flex}
-body.reconnect-active > *{ pointer-events:none !important; }
+/* ★ 移除全局 pointer-events 锁：.reconnect-overlay.show 全屏遮罩已足够，避免状态残留导致整页点不动 */
 body.reconnect-active > .reconnect-overlay{ pointer-events:auto !important; }
 body.reconnect-active .reconnect-overlay,
 body.reconnect-active .reconnect-overlay *{ pointer-events:auto !important; }
@@ -23315,24 +23553,24 @@ html.is-mobile #settingsModal .settings-nav-list::before {
     background: #ff6b6b;
     color: #fff;
   }
-  .sidebar .contact-item[data-id="wx_team"] .info .name .lv-badge,
-  .sidebar .contact-item[data-id="wx_pay"] .info .name .lv-badge,
+  .sidebar .contact-item[data-id="sys_team"] .info .name .lv-badge,
+  .sidebar .contact-item[data-id="sys_pay"] .info .name .lv-badge,
   .sidebar .contact-item[data-id="SYSTEM"] .info .name .lv-badge,
   .sidebar .contact-item[data-id="system"] .info .name .lv-badge {
     display: none !important;
   }
-  .sidebar .contact-item[data-id="wx_team"] .info .name .lv-badge,
-  .sidebar .contact-item[data-id="wx_pay"] .info .name .lv-badge,
+  .sidebar .contact-item[data-id="sys_team"] .info .name .lv-badge,
+  .sidebar .contact-item[data-id="sys_pay"] .info .name .lv-badge,
   .sidebar .contact-item[data-id="SYSTEM"] .info .name .lv-badge,
   .sidebar .contact-item[data-id="system"] .info .name .lv-badge {
     display: none !important;
   }
-  .sidebar .contact-item[data-id="wx_team"] .info .name > span:not(.remark-hint):not(.verify-tag):not(.mood-badge):not(.mute-mark),
-  .sidebar .contact-item[data-id="wx_pay"] .info .name > span:not(.remark-hint):not(.verify-tag):not(.mood-badge):not(.mute-mark),
+  .sidebar .contact-item[data-id="sys_team"] .info .name > span:not(.remark-hint):not(.verify-tag):not(.mood-badge):not(.mute-mark),
+  .sidebar .contact-item[data-id="sys_pay"] .info .name > span:not(.remark-hint):not(.verify-tag):not(.mood-badge):not(.mute-mark),
   .sidebar .contact-item[data-id="SYSTEM"] .info .name > span:not(.remark-hint):not(.verify-tag):not(.mood-badge):not(.mute-mark) {
   }
-  .sidebar .contact-item[data-id="wx_team"] .info .name > span[style*="linear-gradient"],
-  .sidebar .contact-item[data-id="wx_pay"] .info .name > span[style*="linear-gradient"],
+  .sidebar .contact-item[data-id="sys_team"] .info .name > span[style*="linear-gradient"],
+  .sidebar .contact-item[data-id="sys_pay"] .info .name > span[style*="linear-gradient"],
   .sidebar .contact-item[data-id="SYSTEM"] .info .name > span[style*="linear-gradient"] {
     display: none !important;
   }
@@ -28888,6 +29126,8 @@ html.no-msg-shadow .msg:hover .bubble { box-shadow: none !important; }
    ★ 修复：移动端设置二级页返回键（真实按钮，可点）
    ═══════════════════════════════════════════════════════════ */
 .settings-back-btn { display: none; }
+/* ★ 一级/二级都显示返回按钮：一级=关闭面板，二级=退回分类 */
+html.is-mobile #settingsModal.open .settings-back-btn { display: flex !important; }
 html.is-mobile #settingsModal.m-settings-detail .settings-back-btn {
   display: flex !important;
   align-items: center;
@@ -29046,6 +29286,13 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
 }
 /* Firefox */
 * { scrollbar-color: rgba(var(--accent-rgb, 7,193,96), .45) transparent; scrollbar-width: thin; }
+/* ═══ v0.45.2：群公告在所有端显示（覆盖此前 is-pc/矮屏隐藏规则） ═══ */
+/* ★ PC 端公告已在群侧栏（.group-side-panel）显示，顶栏不再重复；
+   ★ 移动端显示顶栏公告条，两端各用各的入口，避免样式与显示互相串扰。 */
+html.is-pc .chat-header .announcement,
+html.is-pc .chat-header .announcement.show { display: none !important; }
+html.is-mobile .chat-header .announcement:not(.show) { display: none !important; }
+html.is-mobile .chat-header .announcement.show { display: block !important; }
 /* ═══ v0.43.0：移动端设置兼容旧设备 ═══ */
 @media (max-width: 768px) {
   /* 返回按钮：旧设备 html 可能没有 is-mobile 类，用媒体查询保证显示 */
@@ -29101,6 +29348,16 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
     overscroll-behavior: contain;
     z-index: 1;
   }
+/* 老浏览器兜底：不依赖 @media / env()，只针对二级页状态 */
+#settingsModal.m-settings-detail .settings-content-scroll {
+  position: absolute !important; top: 48px !important; bottom: 0 !important; left: 0 !important; right: 0 !important;
+  height: auto !important; max-height: none !important; overflow-y: scroll !important; overflow-x: hidden !important;
+  -webkit-overflow-scrolling: touch !important; z-index: 1 !important;
+}
+#settingsModal.m-settings-detail .settings-panel { height: 100% !important; padding: 0 !important; overflow: hidden !important; }
+#settingsModal.m-settings-detail .settings-content { position: relative !important; height: 100% !important; padding: 0 !important; }
+#settingsModal.m-settings-detail .settings-back-btn { display: flex !important; }
+
 }
 </style>
 </head>
@@ -29231,9 +29488,9 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
     </div>
     <div class="user-info">
       <span class="nickname" id="headerNickname">未登录</span>
-      <button type="button" class="online-count" id="onlineCount"
+      <button type="button" class="online-count" id="onlineCount" style="position:relative;"
               data-i18n-title="onlineCountTitle"
-              title="查看全部用户">🟢 0人在线</button>
+              title="查看全部用户">🟢 0人在线<span id="friendReqDot" style="display:none;position:absolute;top:-5px;right:-5px;background:#f04;color:#fff;border-radius:9px;font-size:10px;min-width:16px;padding:0 4px;line-height:16px;text-align:center;font-weight:700;">0</span></button>
       <span class="network-status" id="networkStatus" style="display:none;"></span>
       <button class="admin-btn" id="adminBtn" data-i18n="adminBtnShort" data-i18n-title="ttAdminPanel" title="管理员面板">⚙️ 管理</button>
       <button class="wallet-btn" id="walletBtn" data-i18n-title="walletBtnTitle" title="我的钱包"><span style="pointer-events:none;">💰</span> <span data-i18n="walletBtnLabel">钱包</span></button>
@@ -29274,9 +29531,12 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
     <div class="sidebar" id="sidebar">
       <!-- 移动端顶部标题栏 —— 显示「局域网·聊天」并放置「＋」按钮 -->
       <div class="mobile-sidebar-header">
-        <span class="mobile-sidebar-title" data-i18n="appTitle">局域网·聊天</span>
+        <span class="mobile-sidebar-title" data-i18n="appTitle" style="order:1;text-align:left;">局域网·聊天</span>
         <button class="mobile-sidebar-search" id="mobileGlobalSearchBtn"
                 type="button" title="全局搜索" aria-label="全局搜索">🔍</button>
+        <button class="mobile-sidebar-newgroup" id="sidebarFriendsBtn" type="button" title="好友" aria-label="好友" style="order:2;background:rgba(7,193,96,.16);box-shadow:none;position:relative;">👥<span id="mobileFriendsBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
+        <button class="mobile-sidebar-newgroup" id="sidebarInvitesBtn"
+                type="button" title="邀你进群" aria-label="邀你进群" style="order:2;background:rgba(30,136,229,.16);box-shadow:none;">📨<span id="mobileInvitesBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
         <button class="mobile-sidebar-newgroup" id="sidebarNewGroupBtn"
                 type="button" title="新建群聊" aria-label="新建群聊">＋</button>
       </div>
@@ -29288,6 +29548,7 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
       </div>
       <button class="create-group-btn" id="createGroupBtn">➕ 创建群聊</button>
       <button class="refresh-contacts-btn" id="refreshContactsBtn">🔄 刷新联系人</button>
+      <button class="refresh-contacts-btn" id="groupInvitesBtn" style="background:rgba(30,136,229,.12);border-color:rgba(30,136,229,.4);">📨 邀你进群</button>
       <div class="section-title">👤 私聊</div>
       <div id="privateList"></div>
       <div class="section-title">👥 群聊</div>
@@ -29338,7 +29599,7 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
         </div>
         <div class="chat-more-menu" id="chatMoreMenu"></div>
         <div class="announcement" id="announcement"></div>
-        <!-- ★ 微信支付：服务快捷栏（仅 wx_pay 会话显示） -->
+        <!-- ★ 微信支付：服务快捷栏（仅 sys_pay 会话显示） -->
         <div class="wxpay-bar" id="wxPayBar">
           <button class="wxpay-bar-btn" data-wp="wallet" type="button">
             <span class="wxpay-bar-icon">💰</span>
@@ -29469,6 +29730,16 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
         </button>
       </div>
       <div class="mp-group">
+        <button class="mp-cell" type="button" id="mpFriendsBtn">
+          <span class="mp-cell-icon" style="background:#07c160;">👥</span>
+          <span class="mp-cell-label">好友 / 想加你为好友</span>
+          <span class="mp-cell-arrow">›</span>
+        </button>
+        <button class="mp-cell" type="button" id="mpAllUsersBtn">
+          <span class="mp-cell-icon" style="background:#3f51b5;">👥</span>
+          <span class="mp-cell-label">全站用户 / 加好友</span>
+          <span class="mp-cell-arrow">›</span>
+        </button>
         <button class="mp-cell" type="button" id="mpOnlineUsersBtn">
           <span class="mp-cell-icon" style="background:#07c160;">🟢</span>
           <span class="mp-cell-label" data-i18n="mpOnlineUsers">在线用户</span>
@@ -29480,6 +29751,28 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
         <button class="mp-cell" type="button" id="mpMusicBtn">
           <span class="mp-cell-icon" style="background:#9c27b0;">🎵</span>
           <span class="mp-cell-label" data-i18n="mpMusic">音乐</span>
+          <span class="mp-cell-arrow">›</span>
+        </button>
+      </div>
+      <div class="mp-group">
+        <button class="mp-cell" type="button" id="mpMbtiBtn">
+          <span class="mp-cell-icon" style="background:#673ab7;">🧭</span>
+          <span class="mp-cell-label">人格测评</span>
+          <span class="mp-cell-arrow">›</span>
+        </button>
+        <button class="mp-cell" type="button" id="mpAiBtn">
+          <span class="mp-cell-icon" style="background:#00bcd4;">🤖</span>
+          <span class="mp-cell-label">AI 助手</span>
+          <span class="mp-cell-arrow">›</span>
+        </button>
+        <button class="mp-cell" type="button" id="mpNoticeBtn">
+          <span class="mp-cell-icon" style="background:#e91e63;">📢</span>
+          <span class="mp-cell-label">公告中心</span>
+          <span class="mp-cell-arrow">›</span>
+        </button>
+        <button class="mp-cell" type="button" id="mpLiteBtn">
+          <span class="mp-cell-icon" style="background:#607d8b;">⌚</span>
+          <span class="mp-cell-label">轻量版</span>
           <span class="mp-cell-arrow">›</span>
         </button>
       </div>
@@ -29650,7 +29943,7 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
     <button class="mobile-tab-item" type="button"
             data-tab="discover" role="tab" aria-selected="false">
       <span class="mobile-tab-icon">🧭</span>
-      <span class="mobile-tab-label" data-i18n="tabDiscover">发现</span>
+      <span class="mobile-tab-label" data-i18n="tabDiscover">发现</span><span id="mobileFriendDot" style="display:none;position:absolute;top:2px;right:18%;background:#f04;color:#fff;border-radius:9px;font-size:10px;min-width:15px;padding:0 3px;line-height:15px;text-align:center;font-weight:700;">0</span>
     </button>
     <button class="mobile-tab-item" type="button"
             data-tab="me" role="tab" aria-selected="false">
@@ -29908,6 +30201,31 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
     <div class="modal-actions"><button class="btn-cancel" id="closeMemberList" data-i18n="btnClose">关闭</button></div>
   </div>
 </div>
+<div class="modal-overlay" id="friendsModal">
+  <div class="modal-box" style="width:min(520px,96vw);max-height:86vh;display:flex;flex-direction:column;">
+    <h3 style="margin:0 0 10px;display:flex;align-items:center;gap:8px;">👥 好友
+      <span id="frReqBadge" style="display:none;background:#f04;color:#fff;border-radius:9px;font-size:11px;padding:0 6px;line-height:17px;">0</span>
+    </h3>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;">
+      <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="frAutoAccept"> 自动同意好友申请（默认关）</label>
+      <button type="button" id="frTabFriends" style="margin-left:auto;padding:4px 10px;border:1px solid #07c160;border-radius:10px;background:rgba(7,193,96,.12);color:#07c160;cursor:pointer;">好友</button>
+      <button type="button" id="frTabRequests" style="padding:4px 10px;border:1px solid #1e88e5;border-radius:10px;background:transparent;color:#1e88e5;cursor:pointer;">想加你为好友</button>
+      <button type="button" id="frTabAll" style="padding:4px 10px;border:1px solid #888;border-radius:10px;background:transparent;color:var(--text-muted);cursor:pointer;">全站用户</button>
+    </div>
+    <input id="frSearch" placeholder="🔍 搜索用户 / ID" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--border-input);border-radius:10px;background:var(--bg-input);color:var(--text-primary);font-size:13px;margin-bottom:8px;">
+    <div id="frList" style="flex:1;overflow-y:auto;min-height:180px;"></div>
+    <div class="modal-actions"><button class="btn-cancel" id="closeFriendsModal">关闭</button></div>
+  </div>
+</div>
+
+<div class="modal-overlay" id="groupInvitesModal">
+  <div class="modal-box" style="width:460px;max-width:95%;">
+    <h3>📨 邀你进群</h3>
+    <div id="groupInvitesList" style="max-height:320px;overflow-y:auto;"></div>
+    <div class="modal-actions"><button class="btn-cancel" id="closeGroupInvites">关闭</button></div>
+  </div>
+</div>
+
 <div class="modal-overlay" id="groupApplyLogModal">
   <div class="modal-box" style="width:520px;max-width:95%;">
     <h3>📨 入群申请记录</h3>
@@ -30357,6 +30675,14 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
           <div class="setting-row">
             <span data-i18n="setAutoSaveDraft">输入框自动保存草稿</span>
             <label class="switch"><input type="checkbox" id="setAutoSaveDraft" checked><span class="slider"></span></label>
+          </div>
+          <div class="setting-row" title="实验性：把聊天记录缓存在本机，下次打开优先显示缓存，减少传输；版本更新后自动清空">
+            <span>🧪 本地记录缓存（实验性）<small style="color:var(--text-muted);font-weight:normal;"> · 减少传输</small></span>
+            <label class="switch"><input type="checkbox" id="setCacheHistory"><span class="slider"></span></label>
+          </div>
+          <div class="setting-row">
+            <span>清除本地缓存</span>
+            <button type="button" id="clearUiCacheBtn" style="padding:5px 12px;border:1px solid var(--border-input);border-radius:8px;background:transparent;color:var(--text-secondary);cursor:pointer;">清除</button>
           </div>
 
           <!-- 通话 -->
@@ -30815,6 +31141,7 @@ html.is-mobile #settingsModal.m-settings-detail .settings-section > .setting-row
       <div class="about-logo">💬</div>
       <div class="about-app-name" data-i18n="appTitle">局域网·聊天</div>
       <div class="about-version"><span id="aboutVersionNum">__CHANGELOG_VERSION__</span> · <span data-i18n="aboutTagline">局域网即时通讯演示</span></div>
+    <div style="margin-top:8px;font-size:12px;"><a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:var(--accent,#07c160);text-decoration:none;">⭐ 开源地址：github.com/hjk1112/Lan-Chat</a></div>
       <div class="about-desc" data-i18n="aboutDesc">
         基于 Node.js + Socket.IO + WebRTC 构建的局域网聊天工具。
         支持私聊、群聊、语音/视频通话、空间动态、红包、钱包、文件传输等功能，
@@ -34055,7 +34382,7 @@ if (document.readyState === 'loading') {
   _enhanceAll();
 }
 
-var SYSTEM_USER_IDS = ['wx_team', 'wx_pay', 'SYSTEM'];
+var SYSTEM_USER_IDS = ['sys_team', 'sys_pay', 'SYSTEM'];
 function isSystemUserId(id) {
   if (id == null) return false;
   var s = String(id);
@@ -34064,7 +34391,7 @@ function isSystemUserId(id) {
   }
   if (s.toLowerCase() === 'system') return true;
   var low = s.toLowerCase();
-  if (low === 'wx_team' || low === 'wx_pay') return true;
+  if (low === 'sys_team' || low === 'sys_pay') return true;
   return false;
 }
 
@@ -34471,6 +34798,21 @@ function clearDeviceToken(name) {
 
 var I18N = {
   zh: {
+    frTitle: '👥 好友',
+    frFriends: '好友',
+    frRequests: '想加你为好友',
+    frAll: '全站用户',
+    frAuto: '自动同意好友申请（默认关）',
+    frSearch: '🔍 搜索用户 / ID',
+    frDisabled: '好友体系已关闭',
+    frEmpty: '暂无好友，去「全站用户」添加吧',
+    frNoReq: '暂无想加你为好友的人',
+    frAdd: '➕ 加好友',
+    frDel: '💔 删除',
+    frRemark: '备注',
+    frSent: '已申请',
+    frAccept: '✅ 同意',
+    frReject: '❌ 拒绝',
     appTitle: '局域网·聊天',
     loginTitle: '💬 局域网·聊天',
     loginHint: '输入昵称开始聊天',
@@ -36039,6 +36381,21 @@ shortcutHintSettings: 'Ctrl+, 打开设置',
     exportSettingsBtn: '导出设置'
   },
   en: {
+    frTitle: '👥 Friends',
+    frFriends: 'Friends',
+    frRequests: 'Wants to add you',
+    frAll: 'All Users',
+    frAuto: 'Auto-accept friend requests (off by default)',
+    frSearch: '🔍 Search user / ID',
+    frDisabled: 'Friend system is off',
+    frEmpty: 'No friends yet, add from All Users',
+    frNoReq: 'No pending friend requests',
+    frAdd: '➕ Add Friend',
+    frDel: '💔 Remove',
+    frRemark: 'Remark',
+    frSent: 'Requested',
+    frAccept: '✅ Accept',
+    frReject: '❌ Decline',
     appTitle: 'LAN·Chat',
     loginTitle: '💬 LAN·Chat',
     loginHint: 'Enter a nickname to start',
@@ -37601,6 +37958,22 @@ langWarningEn: 'Switching to English may leave some labels untranslated',
   },
 
   'zh-TW': {
+    settingsNavVideo: '看影片',
+    frTitle: '👥 好友',
+    frFriends: '好友',
+    frRequests: '想加你為好友',
+    frAll: '全站用戶',
+    frAuto: '自動同意好友申請（預設關）',
+    frSearch: '🔍 搜尋用戶 / ID',
+    frDisabled: '好友體系已關閉',
+    frEmpty: '暫無好友，去「全站用戶」新增吧',
+    frNoReq: '暫無想加你為好友的人',
+    frAdd: '➕ 加好友',
+    frDel: '💔 刪除',
+    frRemark: '備註',
+    frSent: '已申請',
+    frAccept: '✅ 同意',
+    frReject: '❌ 拒絕',
     appTitle: '局域網·聊天',
     loginTitle: '💬 局域網·聊天',
     loginHint: '輸入暱稱開始聊天',
@@ -39221,6 +39594,22 @@ aboutCliConsoleBody:
   },
 
   'zh-wenyan': {
+    settingsNavVideo: '觀影',
+    frTitle: '👥 良友',
+    frFriends: '良友',
+    frRequests: '欲結交者',
+    frAll: '舉站之人',
+    frAuto: '不請自納（初設為閉）',
+    frSearch: '🔍 覓人 / 號',
+    frDisabled: '交友之制已閉',
+    frEmpty: '尚無良友，可往舉站之人處邀之',
+    frNoReq: '暫無欲結交者',
+    frAdd: '➕ 邀為友',
+    frDel: '💔 絕交',
+    frRemark: '題名',
+    frSent: '已邀',
+    frAccept: '✅ 允之',
+    frReject: '❌ 卻之',
     appTitle: '同網·聊',
     loginTitle: '💬 同網·聊',
     reconnectOverlayTitle: '同網·聊',
@@ -42267,6 +42656,15 @@ function renderOnlineUsers() {
       sub += ' · 📍' + u.ipLocation.regionText;
   }
 
+    /* ★ 好友状态与操作 */
+    var _isFriend = !isSelf && (isSys || (_friendSnap.friends || []).indexOf(u.id) !== -1);
+    var _hasReq = (_friendSnap.requests || []).some(function(x){ return x && x.from === u.id; });
+        /* ★ 重复功能合并：全部用户弹窗只显示好友标记，加好友/删除/备注统一收敛到独立「好友」界面 */
+    var _friendTag = (_friendSnap.enabled === false)
+      ? ''
+      : _isFriend
+      ? '<span style="font-size:10px;background:rgba(7,193,96,.15);color:#07c160;padding:0 6px;border-radius:8px;line-height:14px;">好友</span>'
+      : '';
     var cls = 'ou-user';
     if (!u.online) cls += ' ou-offline';
     if (isSelf) cls += ' ou-self';
@@ -42281,7 +42679,7 @@ function renderOnlineUsers() {
       '</div>' +
       '<div class="ou-info">' +
         '<div class="ou-name">' +
-          escapeHtml(name) + verifyHtml + lvHtml + adminHtml +
+          escapeHtml(name) + verifyHtml + lvHtml + adminHtml + ' ' + _friendTag +
         '</div>' +
         '<div class="ou-sub">' + escapeHtml(sub) + '</div>' +
       '</div>' +
@@ -42349,6 +42747,214 @@ function openOnlineUsersModal() {
   }, 80);
 }
 
+/* ===== ★ 独立好友界面（PC/移动端），含红点与「想加你为好友」 ===== */
+var _frTab = 'friends';
+window.openFriendsModal = function (tab) {
+  var m = document.getElementById('friendsModal');
+  if (!m) return;
+  if (tab) _frTab = tab;
+  m.classList.add('open');
+  renderFriendsModal();
+};
+function renderFriendsModal() {
+  var box = document.getElementById('frList');
+  if (!box) return;
+  var q = String((document.getElementById('frSearch') || {}).value || '').trim().toLowerCase();
+  var enabled = _friendSnap.enabled !== false;
+  var ac = document.getElementById('frAutoAccept');
+  if (ac) { ac.checked = !!_friendSnap.autoAccept; ac.disabled = !enabled; }
+  var nReq = (_friendSnap.requests || []).length;
+  ['frReqBadge','mobileFriendsBadge','friendReqDot','mobileFriendDot'].forEach(function(id){
+    var d = document.getElementById(id);
+    if (d) { if (enabled && nReq > 0) { d.style.display='block'; d.textContent = nReq > 99 ? '99+' : String(nReq); } else d.style.display='none'; }
+  });
+  ['frTabFriends','frTabRequests','frTabAll'].forEach(function(id){
+    var b = document.getElementById(id);
+    if (b) { var on = (id==='frTabFriends' && _frTab==='friends') || (id==='frTabRequests' && _frTab==='requests') || (id==='frTabAll' && _frTab==='all');
+      b.style.background = on ? 'rgba(7,193,96,.18)' : 'transparent';
+      b.style.color = on ? '#07c160' : 'var(--text-muted)'; }
+  });
+  box.innerHTML = '';
+  if (!enabled) { box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:13px;">好友体系已关闭</div>'; return; }
+  function _row(name, uid, sub, actions) {
+    var d = document.createElement('div');
+    d.style.cssText='display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid rgba(128,128,128,.14);font-size:13px;';
+    d.innerHTML='<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escapeHtml(name)+'<div style="font-size:11px;color:var(--text-muted);">'+escapeHtml(sub)+'</div></span>';
+    for (var i=0;i<actions.length;i++) d.appendChild(actions[i]);
+    box.appendChild(d);
+  }
+  function _btn(label, fn, color) {
+    var b=document.createElement('button'); b.textContent=label;
+    b.style.cssText='padding:4px 9px;border:1px solid '+(color||'#1e88e5')+';border-radius:10px;background:transparent;color:'+(color||'#1e88e5')+';font-size:11px;cursor:pointer;flex:none;';
+    b.onclick=fn; return b;
+  }
+  if (_frTab === 'requests') {
+    var reqs = _friendSnap.requests || [];
+    if (!reqs.length) { box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;">暂无想加你为好友的人</div>'; return; }
+    reqs.forEach(function(r){
+      _row(r.name || r.from, r.from, '申请添加你为好友', [
+        _btn(t('frAccept'),function(){state.socket.emit('friend-accept',{from:r.from},function(){showToast('已添加好友');refreshSnap();});},'#07c160'),
+        _btn(t('frReject'),function(){state.socket.emit('friend-reject',{from:r.from},function(){refreshSnap();});},'#999')
+      ]);
+    });
+    return;
+  }
+  if (_frTab === 'friends') {
+    var list = (_friendSnap.friends || []).filter(function(u){ return u !== state.myId; });
+    var shown = 0;
+    list.forEach(function(uid){
+      var u = state.users[uid] || {};
+      var nm = (state.remarks && state.remarks[uid]) ? state.remarks[uid] : (u.name || uid);
+      if (q && String(nm+' '+uid).toLowerCase().indexOf(q) === -1) return;
+      shown++;
+      _row(nm, uid, (u.online?'🟢 在线':'⚪ 离线'), [
+        _btn(t('frRemark'),function(){var v=prompt('设置备注：',(state.remarks&&state.remarks[uid])||'');if(v!==null)state.socket.emit('remark-set',{targetId:uid,remark:v.trim()});},'#999'),
+        _btn('删除',function(){if(confirm('删除好友？'))state.socket.emit('friend-remove',{uid:uid},function(){showToast('已删除');refreshSnap();});},'#f04')
+      ]);
+    });
+    if (!shown) box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;">暂无好友，去「全站用户」添加吧</div>';
+    return;
+  }
+  var all = [];
+  for (var k in state.users) { if (!state.users.hasOwnProperty(k)) continue;
+    if (k === state.myId) continue;
+    if (state.hideSystemUsers && isSystemUserId(k)) continue;
+    var uu = state.users[k];
+    var nm2 = (state.remarks && state.remarks[k]) ? state.remarks[k] : (uu.name || k);
+    if (q && String(nm2+' '+k).toLowerCase().indexOf(q) === -1) continue;
+    all.push({ id:k, name:nm2, online:!!uu.online, sys:isSystemUserId(k) });
+  }
+  if (!all.length) { box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;">暂无用户</div>'; return; }
+  all.forEach(function(u){
+    var isF = u.sys || (_friendSnap.friends||[]).indexOf(u.id) !== -1;
+    var sent = (_friendSnap.sentRequests||[]).indexOf(u.id) !== -1;
+    var acts = [];
+    if (!u.sys) {
+      acts.push(isF ? _btn(t('frDel'),function(){if(confirm('删除好友？'))state.socket.emit('friend-remove',{uid:u.id},function(){refreshSnap();});},'#f04')
+                    : _btn(sent?t('frSent'):t('frAdd'),function(){state.socket.emit('friend-request',{to:u.id},function(r){showToast(r&&r.ok?(r.autoAccepted?'已成为好友':'已发送申请'):'失败');refreshSnap();});},'#1e88e5'));
+    }
+    _row(u.name, u.id, (u.online?'🟢 在线':'⚪ 离线')+(isF?' · 好友':'')+(u.sys?' · 官方':''), acts);
+  });
+}
+(function initFriendsModalUI() {
+  var m = document.getElementById('friendsModal');
+  if (!m) return;
+  var cb = document.getElementById('closeFriendsModal');
+  if (cb) cb.onclick = function(){ m.classList.remove('open'); };
+  m.addEventListener('click', function(e){ if (e.target === m) m.classList.remove('open'); });
+  var tb = document.getElementById('frTabFriends'), tr = document.getElementById('frTabRequests'), ta = document.getElementById('frTabAll');
+  if (tb) tb.onclick = function(){ _frTab='friends'; renderFriendsModal(); };
+  if (tr) tr.onclick = function(){ _frTab='requests'; renderFriendsModal(); };
+  if (ta) ta.onclick = function(){ _frTab='all'; renderFriendsModal(); };
+  var s = document.getElementById('frSearch');
+  if (s) s.oninput = function(){ renderFriendsModal(); };
+  var ac = document.getElementById('frAutoAccept');
+  if (ac) ac.onchange = function(){ state.socket.emit('friend-auto-accept',{enabled:ac.checked},function(){refreshSnap();}); };
+  var sb = document.getElementById('sidebarFriendsBtn');
+  if (sb) sb.addEventListener('click', function(e){ e.stopPropagation(); openFriendsModal(_frTab); });
+})();
+
+(function initFriendSystemUI() {
+  function refreshSnap(cb) {
+    if (!state.socket || !state.socket.connected) return;
+    try {
+      state.socket.emit('friend-list-get', {}, function (r) {
+        if (r && r.ok && r.snapshot) {
+          _friendSnap = r.snapshot;
+          var cbEl = document.getElementById('friendAutoAccept');
+          if (cbEl) cbEl.checked = !!_friendSnap.autoAccept;
+          var _n = (_friendSnap.requests || []).length;
+          /* ★ 红点：PC 顶栏 + 移动端发现 tab，刚进入即明确显示 */
+          ['friendReqDot','mobileFriendDot'].forEach(function(id){
+            var d=document.getElementById(id);
+            if(d){ if(_n>0){d.style.display='block';d.textContent=_n>99?'99+':String(_n);} else d.style.display='none'; }
+          });
+          renderReqList();
+          if (typeof renderOnlineUsers === 'function') renderOnlineUsers();
+        }
+        if (cb) cb();
+      });
+    } catch (e) {}
+  }
+  function renderReqList() {
+    var box = document.getElementById('ouReqList');
+    if (!box) return;
+    var reqs = _friendSnap.requests || [];
+    box.innerHTML = '';
+    if (!reqs.length) { box.innerHTML = '<div style="font-size:12px;color:var(--text-muted);padding:8px;">暂无待处理好友申请</div>'; return; }
+    reqs.forEach(function (r) {
+      var d = document.createElement('div');
+      d.style.cssText = 'display:flex;align-items:center;gap:8px;padding:6px 4px;border-bottom:1px solid rgba(128,128,128,.15);font-size:12px;';
+      d.innerHTML = '<span style="flex:1;">👤 ' + escapeHtml(r.name || r.from) + '</span>';
+      var yes = document.createElement('button'); yes.textContent = '同意';
+      yes.style.cssText = 'padding:3px 10px;border:0;border-radius:10px;background:#07c160;color:#fff;cursor:pointer;';
+      yes.onclick = function () {
+        state.socket.emit('friend-accept', { from: r.from }, function () { refreshSnap(); showToast('已添加好友'); });
+      };
+      var no = document.createElement('button'); no.textContent = '拒绝';
+      no.style.cssText = 'padding:3px 10px;border:1px solid #888;border-radius:10px;background:transparent;color:var(--text-muted);cursor:pointer;';
+      no.onclick = function () { state.socket.emit('friend-reject', { from: r.from }, function () { refreshSnap(); }); };
+      d.appendChild(yes); d.appendChild(no); box.appendChild(d);
+    });
+  }
+  var cb = document.getElementById('friendAutoAccept');
+  if (cb) cb.addEventListener('change', function () {
+    state.socket.emit('friend-auto-accept', { enabled: cb.checked }, function () { refreshSnap(); });
+  });
+  var showBtn = document.getElementById('ouShowReqs');
+  if (showBtn) showBtn.addEventListener('click', function () {
+    var box = document.getElementById('ouReqList');
+    if (box) box.style.display = box.style.display === 'block' ? 'none' : 'block';
+    refreshSnap();
+  });
+  var scroll = document.getElementById('ouScroll');
+  if (scroll) scroll.addEventListener('click', function (e) {
+    var db = e.target && e.target.closest ? e.target.closest('.ou-del-friend') : null;
+    if (db) {
+      e.stopPropagation();
+      if (_friendSnap.enabled === false) { showToast('好友体系已关闭'); return; }
+      var duid = db.getAttribute('data-del-uid');
+      if (duid && confirm('确定删除该好友？')) {
+        state.socket.emit('friend-remove', { uid: duid }, function () { showToast('已删除好友'); refreshSnap(); });
+      }
+      return;
+    }
+    var rb = e.target && e.target.closest ? e.target.closest('.ou-remark-friend') : null;
+    if (rb) {
+      e.stopPropagation();
+      if (_friendSnap.enabled === false) { showToast('好友体系已关闭'); return; }
+      var ruid = rb.getAttribute('data-remark-uid');
+      if (ruid) {
+        var nv = prompt('设置好友备注（留空取消备注）：', (state.remarks && state.remarks[ruid]) || '');
+        if (nv !== null) state.socket.emit('remark-set', { targetId: ruid, remark: nv.trim() });
+      }
+      return;
+    }
+    var b = e.target && e.target.closest ? e.target.closest('.ou-add-friend') : null;
+    if (!b) return;
+    e.stopPropagation();
+    if (_friendSnap.enabled === false) { showToast('好友体系已关闭'); return; }
+    var uid = b.getAttribute('data-add-uid');
+    if (!uid) return;
+    state.socket.emit('friend-request', { to: uid }, function (r) {
+      if (r && r.ok) {
+        showToast(r.autoAccepted ? '对方已自动同意，成为好友' : '已发送好友申请');
+        refreshSnap();
+      } else showToast('发送失败：' + ((r && r.error) || '未知'));
+    });
+  });
+  var _origOpen = window.openOnlineUsersModal;
+  window.openOnlineUsersModal = function () {
+    if (typeof openFriendsModal === 'function') openFriendsModal('all');
+    else if (typeof _origOpen === 'function') _origOpen();
+  };
+  setTimeout(refreshSnap, 300);
+  document.addEventListener("login-success", function(){
+    setTimeout(refreshSnap, 200);
+    setTimeout(function(){ if (!Array.isArray(_friendSnap.friends)) refreshSnap(); }, 1500);
+  });
+})();
+
 (function initOnlineUsersUI() {
   var modal = $id('onlineUsersModal');
   if (!modal) return;
@@ -42356,7 +42962,8 @@ function openOnlineUsersModal() {
   if (dom.onlineCount) {
     dom.onlineCount.addEventListener('click', function (e) {
       e.stopPropagation();
-      openOnlineUsersModal();
+      if (typeof openFriendsModal === 'function') openFriendsModal();
+      else openOnlineUsersModal();
     });
   }
 
@@ -42502,7 +43109,16 @@ function _installClientReadOnlyGuard() {
     'group-read': 1,
     'terminal-auth': 1,
     'terminal-request-code': 1,
-    'terminal-exec': 1
+    'terminal-exec': 1,
+    /* ★ 补全只读模式下的正常查询/状态类请求 */
+    'friend-list-get': 1,'friend-snapshot': 1,
+    'group-invites-get': 1,'group-invites-list': 1,'get-groups': 1,'get-user-list': 1,
+    'get-history': 1,'history-load-more': 1,'get-my-history': 1,
+    'profile-get': 1,'remarks-get': 1,'get-blocks': 1,'contact-tags-get': 1,
+    'wallet-get': 1,'devices-get': 1,'music-list': 1,'scheduled-list': 1,
+    'auto-reply-list': 1,'keyword-rules-get': 1,'shortcuts-get': 1,'time-theme-get': 1,
+    'redpacket-info': 1,'private-read': 1,'group-read': 1,'net-ping': 1,
+    'selectContact-error': 1,'ui-guard-violation': 1
   };
   state.socket.emit = function (eventName) {
     if ((state.readOnly || state.readonlyMode) && eventName && !RO_ALLOW[eventName]) {
@@ -42539,7 +43155,7 @@ function applyReadOnlyUI() {
         dom.msgInput.removeAttribute('data-ro-saved');
         var _sys = (state.currentType === 'private' && isSystemUserId(state.currentTarget));
         if (_sys) {
-          if (state.currentTarget === 'wx_pay') {
+          if (state.currentTarget === 'sys_pay') {
             dom.msgInput.placeholder = '聊天支付为服务号，不支持发送消息';
           } else if (state.currentTarget === 'SYSTEM') {
             dom.msgInput.placeholder = '系统通知为服务号，不支持发送消息';
@@ -44398,6 +45014,11 @@ function sendLocationMessage(lat, lng, acc, address) {
           '<div style="font-size:12px;color:var(--text-muted);margin-top:8px;line-height:1.55;">' +
             '💡 不填经纬度也可发送，接收方点卡片时会按地点名搜索。' +
           '</div>' +
+          '<button type="button" id="locMapPickBtn" ' +
+            'style="width:100%;margin-top:10px;padding:9px;border:1px solid #1e88e5;' +
+            'border-radius:10px;background:rgba(30,136,229,.08);color:#1e88e5;' +
+            'font-size:13px;font-weight:600;cursor:pointer;font-family:inherit;">' +
+            '🗺️ 在地图上选点（百度地图）</button>' +
         '</div>' +
         '<div id="locHistory" style="display:none;margin-top:14px;"></div>' +
         '<div style="display:flex;gap:8px;margin-top:18px;">' +
@@ -44584,6 +45205,189 @@ function sendLocationMessage(lat, lng, acc, address) {
     if (el.id === 'locPickerSend') { _doSend(); return; }
     if (el.id === 'locGpsBtn') { _gpsFetch(); return; }
   });
+  /* 独立监听：地图选点弹层不受主 overlay 状态限制 */
+  document.addEventListener('click', function (e) {
+    var el = e.target;
+    if (!el || !el.getAttribute) return;
+    if (el.id === 'locMapPickBtn') { _openMapPicker(); return; }
+    if (el.id === 'locMapPickUse') { _useMapPick(true); return; }
+    if (el.id === 'locMapSearchBtn') { _mapSearch(); return; }
+    if (el.id === 'locMapGpsOne') { _mapOneGps(); return; }
+    if (el.id === 'locMapPickClose' || el.id === 'locMapPickOverlay') {
+      var mp = document.getElementById('locMapPickOverlay');
+      if (mp && mp.parentNode) mp.parentNode.removeChild(mp);
+      return;
+    }
+  });
+  /* ★ 百度地图选点：在无 JS API 密钥的情况下，内嵌地图供查看，
+     用户从地图地址栏复制坐标（baidu 地图 URL 中的 @lng,lat）粘贴即可。 */
+  function _openMapPicker() {
+    var oldMp = document.getElementById('locMapPickOverlay');
+    if (oldMp && oldMp.parentNode) oldMp.parentNode.removeChild(oldMp);
+    var mp = document.createElement('div');
+    mp.id = 'locMapPickOverlay';
+    mp.style.cssText = 'position:fixed;inset:0;z-index:100010;background:rgba(0,0,0,.6);' +
+      'display:flex;align-items:center;justify-content:center;padding:16px;';
+    mp.innerHTML =
+      '<div style="background:var(--bg-panel,#1c2027);border-radius:16px;width:min(720px,96vw);' +
+      'max-height:92vh;overflow:hidden;display:flex;flex-direction:column;">' +
+      '<div style="padding:12px 16px;font-size:15px;font-weight:700;color:#1e88e5;' +
+      'border-bottom:1px solid var(--border,#333);">🗺️ 百度地图选点</div>' +
+      '<div id="locClickMap" style="width:100%;height:42vh;position:relative;overflow:hidden;' +
+      'background:#e8e8e8;cursor:crosshair;touch-action:none;">' +
+      '<div id="locClickMapTiles" style="position:absolute;inset:0;"></div>' +
+      '<div id="locClickMapPin" style="position:absolute;left:50%;top:50%;transform:translate(-50%,-100%);' +
+      'font-size:24px;pointer-events:none;display:none;">📍</div>' +
+      '<div style="position:absolute;left:8px;bottom:8px;background:rgba(255,255,255,.9);color:#333;' +
+      'padding:3px 8px;border-radius:6px;font-size:11px;pointer-events:none;">点击地图选点</div>' +
+      '</div>' +
+      '<div style="padding:10px 16px 0;">' +
+      '<button id="locMapGpsOne" style="width:100%;padding:12px;border:0;border-radius:10px;' +
+      'background:#07c160;color:#fff;font-size:15px;font-weight:800;cursor:pointer;">' +
+      '📍 一键发送我的当前位置</button></div>' +
+      '<div style="padding:10px 16px;display:flex;gap:8px;">' +
+      '<input id="locMapSearch" placeholder="输入地点名搜索（如：天安门）" ' +
+      'style="flex:1;padding:9px;border:1px solid var(--border-input,#444);border-radius:8px;' +
+      'background:var(--bg-input,#222);color:var(--text-primary,#eee);font-size:13px;">' +
+      '<button id="locMapSearchBtn" style="padding:9px 14px;border:0;border-radius:8px;' +
+      'background:#1e88e5;color:#fff;font-size:13px;font-weight:700;cursor:pointer;">🔍 搜索</button>' +
+      '</div>' +
+      '<div id="locMapResults" style="max-height:120px;overflow-y:auto;padding:0 16px;"></div>' +
+      '<div style="padding:8px 16px;font-size:12px;color:var(--text-secondary,#aaa);line-height:1.5;">' +
+      '搜索点结果直接发送；或从地图地址栏复制坐标（<code>经度,纬度</code>）粘贴到下方。</div>' +
+      '<div style="padding:0 16px 10px;display:flex;gap:8px;">' +
+      '<input id="locMapPickName" placeholder="地点名称（如：公司）" ' +
+      'style="flex:1;min-width:0;padding:9px;border:1px solid var(--border-input,#444);border-radius:8px;' +
+      'background:var(--bg-input,#222);color:var(--text-primary,#eee);font-size:13px;">' +
+      '<input id="locMapPickCoord" placeholder="经度,纬度 如 116.4074,39.9042" ' +
+      'style="flex:1.5;min-width:0;padding:9px;border:1px solid var(--border-input,#444);border-radius:8px;' +
+      'background:var(--bg-input,#222);color:var(--text-primary,#eee);font-size:13px;">' +
+      '</div>' +
+      '<div style="padding:0 16px 14px;display:flex;gap:8px;">' +
+      '<button id="locMapPickUse" style="flex:1;padding:9px;border:0;border-radius:8px;' +
+      'background:#07c160;color:#fff;font-size:13px;font-weight:700;cursor:pointer;">✅ 使用并发送</button>' +
+      '<button id="locMapPickClose" style="padding:9px 14px;border:1px solid #666;' +
+      'border-radius:8px;background:transparent;color:#aaa;font-size:13px;cursor:pointer;">关闭</button>' +
+      '</div></div>';
+    document.body.appendChild(mp);
+    _renderClickMap(116.4074, 39.9042);
+  }
+  /* ★ 可点击地图：高德瓦片 + 墨卡托投影反算，点击任意位置即得经纬度（无需密钥/外部库） */
+  var _mapState = { z: 12, cx: 116.4074, cy: 39.9042, lat: 0, lng: 0 };
+  function _ll2tile(lng, lat, z) {
+    var n = Math.pow(2, z);
+    return { x: (lng + 180) / 360 * n,
+      y: (1 - Math.log(Math.tan(lat * Math.PI / 180) + 1 / Math.cos(lat * Math.PI / 180)) / Math.PI) / 2 * n };
+  }
+  function _tile2ll(x, y, z) {
+    var n = Math.pow(2, z), lng = x / n * 360 - 180;
+    var lat = Math.atan(Math.sinh(Math.PI * (1 - 2 * y / n))) * 180 / Math.PI;
+    return { lng: lng, lat: lat };
+  }
+  function _renderClickMap(lng, lat) {
+    var box = document.getElementById('locClickMap');
+    var tiles = document.getElementById('locClickMapTiles');
+    if (!box || !tiles) return;
+    var z = _mapState.z, W = box.clientWidth || 600, H = box.clientHeight || 300;
+    var c = _ll2tile(lng || _mapState.cx, lat || _mapState.cy, z);
+    _mapState.cx = lng || _mapState.cx; _mapState.cy = lat || _mapState.cy;
+    var tx0 = Math.floor(c.x - W / 512), ty0 = Math.floor(c.y - H / 512);
+    var offX = (c.x - tx0) * 256 - W / 2, offY = (c.y - ty0) * 256 - H / 2;
+    tiles.innerHTML = '';
+    for (var dx = 0; dx < 4; dx++) {
+      for (var dy = 0; dy < 3; dy++) {
+        var xx = tx0 + dx, yy = ty0 + dy;
+        var im = document.createElement('img');
+        im.src = 'https://webrd0' + ((xx + yy) % 4 + 1) + '.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x=' + xx + '&y=' + yy + '&z=' + z;
+        im.style.cssText = 'position:absolute;width:256px;height:256px;left:' + (dx * 256 - offX) + 'px;top:' + (dy * 256 - offY) + 'px;pointer-events:none;';
+        im.onerror = function(){ this.style.display='none'; };
+        tiles.appendChild(im);
+      }
+    }
+    box.ondown = null;
+    box.onclick = function(e) {
+      var r = box.getBoundingClientRect();
+      var px = e.clientX - r.left, py = e.clientY - r.top;
+      var _t = _ll2tile(_mapState.cx, _mapState.cy, z);
+      var _wx = _t.x + (px - W / 2) / 256, _wy = _t.y + (py - H / 2) / 256;
+      var ll = _tile2ll(_wx, _wy, z);
+      /* 高德瓦片为 GCJ-02，转换为 BD-09 供百度地图标记使用 */
+      var _x = ll.lng, _y = ll.lat, _z = Math.sqrt(_x*_x + _y*_y) + 0.00002*Math.sin(_y*Math.PI*3000/180);
+      var _th = Math.atan2(_y,_x) + 0.000003*Math.cos(_x*Math.PI*3000/180);
+      var _bd = { lng: _z*Math.cos(_th)+0.0065, lat: _z*Math.sin(_th)+0.006 };
+      _mapState.lat = _bd.lat; _mapState.lng = _bd.lng;
+      ll = _bd;
+      var pin = document.getElementById('locClickMapPin');
+      if (pin) { pin.style.display='block'; pin.style.left=px+'px'; pin.style.top=py+'px'; }
+      var ci = document.getElementById('locMapPickCoord');
+      if (ci) ci.value = ll.lng.toFixed(6) + ',' + ll.lat.toFixed(6);
+      var nm = document.getElementById('locMapPickName');
+      if (nm && !nm.value) nm.value='地图选点';
+      showToast('已选点：' + ll.lng.toFixed(4) + ',' + ll.lat.toFixed(4));
+    };
+  }
+  function _mapOneGps() {
+    if (!navigator.geolocation) { showToast('设备不支持定位，请用搜索'); return; }
+    showToast('正在定位…');
+    navigator.geolocation.getCurrentPosition(function(pos){
+      var mp=document.getElementById('locMapPickOverlay');
+      if (mp&&mp.parentNode) mp.parentNode.removeChild(mp);
+      _closePicker();
+      sendLocationMessage(pos.coords.latitude, pos.coords.longitude, pos.coords.accuracy||0, '我的位置');
+      showToast('📍 已发送当前位置');
+    }, function(){
+      showToast('定位失败，请用地点名搜索');
+    }, { enableHighAccuracy:true, timeout:10000, maximumAge:0 });
+  }
+  function _mapSearch() {
+    var inp = document.getElementById('locMapSearch');
+    var box = document.getElementById('locMapResults');
+    var q = String(inp && inp.value || '').trim();
+    if (!q) { showToast('请输入地点名'); return; }
+    if (box) box.innerHTML = '<div style="color:#888;font-size:12px;padding:6px;">搜索中…</div>';
+    fetch('/api/geocode?q=' + encodeURIComponent(q)).then(function(r){ return r.json(); }).then(function(d){
+      if (!box) return;
+      if (!d || !d.ok || !d.results || !d.results.length) { box.innerHTML = '<div style="color:#888;font-size:12px;padding:6px;">未找到，试试输入完整地址</div>'; return; }
+      box.innerHTML = '';
+      d.results.forEach(function(it){
+        var b = document.createElement('div');
+        b.textContent = '📍 ' + it.name;
+        b.style.cssText = 'padding:8px 6px;border-bottom:1px solid rgba(128,128,128,.15);cursor:pointer;font-size:12px;';
+        b.onclick = function(){
+          var mp = document.getElementById('locMapPickOverlay');
+          if (mp && mp.parentNode) mp.parentNode.removeChild(mp);
+          _closePicker();
+          sendLocationMessage(it.lat || null, it.lng || null, 0, q);
+          showToast('📍 已发送：' + q);
+        };
+        box.appendChild(b);
+      });
+    }).catch(function(){ if (box) box.innerHTML = '<div style="color:#888;font-size:12px;padding:6px;">搜索失败</div>'; });
+  }
+  function _useMapPick(sendNow) {
+    var inp = document.getElementById('locMapPickCoord');
+    var v = String(inp && inp.value || '').trim();
+    var m = v.match(/(-?\d+(?:\.\d+)?)\s*[,，]\s*(-?\d+(?:\.\d+)?)/);
+    if (!m) { showToast('坐标格式不对，应为：经度,纬度'); return; }
+    var lng = Number(m[1]), lat = Number(m[2]);
+    if (lng < -180 || lng > 180 || lat < -90 || lat > 90) { showToast('坐标超出范围'); return; }
+    var nameEl = document.getElementById('locMapPickName');
+    var name = String(nameEl && nameEl.value || '').trim() || '地图选点';
+    var mp = document.getElementById('locMapPickOverlay');
+    if (mp && mp.parentNode) mp.parentNode.removeChild(mp);
+    if (sendNow) {
+      _closePicker();
+      sendLocationMessage(lat, lng, 0, name);
+      showToast('📍 已发送：' + name);
+      return;
+    }
+    _locPickerState.mode = 'manual'; _setMode('manual');
+    var latEl = document.getElementById('locManualLat'), lngEl = document.getElementById('locManualLng');
+    if (latEl) latEl.value = String(lat);
+    if (lngEl) lngEl.value = String(lng);
+    var nm = document.getElementById('locManualName');
+    if (nm) { nm.value = nm.value || name; nm.focus(); }
+  }
 
   window.__sendLocationMessage = sendLocationMessage;
 })();
@@ -45823,25 +46627,63 @@ function formatBirthday(birthday) {
   return y + '年' + mo + '月' + d + '日';
 }
 
+/* ★ 名片数据按需走 HTTP /api/profile：只读放行、不占 socket 大包；失败回退 socket */
+function _fetchProfileApi(userId) {
+  if (typeof fetch !== 'function') {
+    if (state.socket && state.socket.connected) state.socket.emit('profile-get', { userId: userId });
+    return;
+  }
+  fetch('/api/profile?userId=' + encodeURIComponent(userId), { cache:'no-store', headers: window.__apiHeaders ? window.__apiHeaders() : {} })
+    .then(function (r) { return r.ok ? r.json() : null; })
+    .then(function (d) {
+      if (d && d.ok && d.profile) {
+        var prof = d.profile;
+        if (!state.users[userId]) {
+          state.users[userId] = {
+            id: prof.id, name: prof.name, level: prof.level, vip: prof.vip,
+            isAdmin: prof.isAdmin, verified: prof.verified, presence: prof.presence,
+            online: prof.presence === 'online', profile: prof.profile || {},
+            exp: prof.exp, lastSignin: prof.lastSignin, createdAt: prof.createdAt
+          };
+        } else {
+          state.users[userId].profile = prof.profile || state.users[userId].profile;
+          state.users[userId].verified = prof.verified || state.users[userId].verified;
+        }
+        state.currentProfileUserId = userId;
+        if (typeof renderProfileCard === 'function') renderProfileCard(userId);
+        dom.profileModal.classList.add('open');
+        if (state._pendingProfileId === userId) state._pendingProfileId = null;
+      } else if (state.socket && state.socket.connected) {
+        state.socket.emit('profile-get', { userId: userId });
+      }
+    })
+    .catch(function () {
+      if (state.socket && state.socket.connected) state.socket.emit('profile-get', { userId: userId });
+    });
+}
+/* ★ 统一 API 凭证头（登录验证，防直连） */
+window.__apiHeaders = function () {
+  var h = {};
+  try { if (state.myId) h['X-User-Id'] = state.myId; } catch (e) {}
+  try {
+    var _tk = state._deviceToken || ((typeof getDeviceToken === 'function' && state.myName)
+      ? getDeviceToken(state.myName) : null);
+    if (_tk && (_tk.token || typeof _tk === 'string')) h['X-Auth-Token'] = _tk.token || _tk;
+  } catch (e) {}
+  return h;
+};
 function openProfile(userId) {
   if (!userId) return;
   if (state.users[userId]) {
     state.currentProfileUserId = userId;
     renderProfileCard(userId);
     dom.profileModal.classList.add('open');
-
-    if (state.socket && state.socket.connected) {
-      state.socket.emit('profile-get', { userId: userId });
-    }
-    return;
-  }
-  if (!state.socket || !state.socket.connected) {
-    showToast(t('toastUserOffline'));
+    _fetchProfileApi(userId);
     return;
   }
   state._pendingProfileId = userId;
-  state.socket.emit('profile-get', { userId: userId });
   showToast(t('profileLoading'));
+  _fetchProfileApi(userId);
 }
 
 function renderProfileCard(userId) {
@@ -46117,6 +46959,9 @@ html += '<div class="profile-card-signature" data-empty="' +
     actionsHtml =
       '<button class="btn-primary" id="profileSpaceBtn">🌟 ' + (_en2 ? 'Space' : 'TA的空间') + '</button>' +
       '<button class="btn-primary" id="profileSendMsgBtn">' + escapeHtml(t('profileSendMsg')) + '</button>' +
+      (_friendSnap.enabled === false ? '' : '<button class="btn-primary" id="profileFriendBtn">' +
+        ((_friendSnap.friends || []).indexOf(userId) !== -1 || isSystemUserId(userId)
+          ? '💔 删除好友' : '➕ 加为好友') + '</button>') +
       _rhBtn +
       '<button class="btn-ghost" id="profileTranslateBtn">🌐 ' + (_en2 ? 'Translate' : '翻译资料') + '</button>' +
       '<button class="btn-ghost copy-profile" id="profileCopyBtn">' + escapeHtml(t('profileCopyCard')) + '</button>' +
@@ -46154,6 +46999,28 @@ html += '<div class="profile-card-signature" data-empty="' +
   if (rhBtn) {
     rhBtn.addEventListener('click', function () {
       openRenameHistory(userId);
+    });
+  }
+  var fBtn = document.getElementById('profileFriendBtn');
+  if (fBtn) {
+    fBtn.addEventListener('click', function () {
+      if (!state.socket || !state.socket.connected) { showToast('未连接'); return; }
+      var isF = (_friendSnap.friends || []).indexOf(userId) !== -1 || isSystemUserId(userId);
+      if (isF) {
+        if (isSystemUserId(userId)) { showToast('系统用户无需删除'); return; }
+        if (confirm('确定删除好友？')) {
+          state.socket.emit('friend-remove', { uid: userId }, function () {
+            showToast('已删除好友'); try{state.socket.emit('friend-list-get',{})}catch(e){}
+            if (typeof renderProfileCard === 'function') renderProfileCard(userId);
+          });
+        }
+      } else {
+        state.socket.emit('friend-request', { to: userId }, function (r) {
+          showToast(r && r.ok ? (r.autoAccepted ? '已成为好友' : '已发送好友申请') : '发送失败');
+          try{state.socket.emit('friend-list-get',{})}catch(e){}
+          if (typeof renderProfileCard === 'function') renderProfileCard(userId);
+        });
+      }
     });
   }
   var sendBtn = document.getElementById('profileSendMsgBtn');
@@ -47109,9 +47976,9 @@ function showMessagePopup(opts) {
   var _senderDisplay = opts.sender;
   if (!_senderDisplay || _senderDisplay === opts.senderId) {
     if (opts.senderId && isSystemUserId(opts.senderId)) {
-      if (opts.senderId === 'wx_pay') {
+      if (opts.senderId === 'sys_pay') {
         _senderDisplay = (state.lang === 'en') ? 'Chat Pay' : '聊天支付';
-      } else if (opts.senderId === 'wx_team') {
+      } else if (opts.senderId === 'sys_team') {
         _senderDisplay = (state.lang === 'en') ? 'Chat Team' : '聊天团队';
       } else {
         _senderDisplay = (state.lang === 'en') ? 'System' : '系统';
@@ -47225,7 +48092,7 @@ function addMessage(targetId, msg, type) {
     if (arr.length > CLIENT_MAX_HISTORY) {
       arr.splice(0, arr.length - CLIENT_MAX_HISTORY);
     }
-    var _skipUnread = (targetId === 'wx_pay' && msg.isWxPayNotice);
+    var _skipUnread = (targetId === 'sys_pay' && msg.isWxPayNotice);
     if (!msg.isPat && !_skipUnread &&
         (targetId !== state.currentTarget || state.currentType !== 'private')) {
       state.unread[targetId] = (state.unread[targetId] || 0) + 1;
@@ -47913,13 +48780,25 @@ function renderScheduleSendList() {
       backBtn.addEventListener('click', function (ev) {
         ev.preventDefault();
         ev.stopPropagation();
-        sm.classList.remove('m-settings-detail');
+        if (sm.classList.contains('m-settings-detail')) {
+          sm.classList.remove('m-settings-detail');
+          backBtn.textContent = '✕';
+          backBtn.setAttribute('aria-label', '关闭设置');
+        } else {
+          if (typeof closeSettingsPanel === 'function') closeSettingsPanel();
+          else sm.classList.remove('open');
+        }
       });
     }
     sm.addEventListener('click', function (ev) {
       if (!isMobile()) return;
       var nav = ev.target.closest && ev.target.closest('.settings-nav-item');
-      if (nav) { sm.classList.add('m-settings-detail'); return; }
+      if (nav) {
+        sm.classList.add('m-settings-detail');
+        var _bb = document.getElementById('settingsBackBtn');
+        if (_bb) { _bb.textContent = '‹'; _bb.setAttribute('aria-label', '返回分类'); }
+        return;
+      }
       /* 返回：点二级页头部左侧 56px 区域 */
       var hdr = ev.target.closest && ev.target.closest('.settings-content-header');
       if (hdr) {
@@ -48620,6 +49499,10 @@ function _renderContactsNow() {
     if (!state.users.hasOwnProperty(k)) continue;
     if (k === state.myId) continue;
     if (state.hideSystemUsers && isSystemUserId(k)) continue;
+    /* ★ 好友体系：非好友不在「私聊」列表显示（好友体系关闭时全显示） */
+    if (_friendSnap.enabled !== false && Array.isArray(_friendSnap.friends) && !isSystemUserId(k) &&
+        _friendSnap.friends.indexOf(k) === -1 &&
+        (_friendSnap.sentRequests || []).indexOf(k) === -1) continue;
     ids.push(k);
   }
   ids.sort(function (a, b) {
@@ -48643,8 +49526,8 @@ function _renderContactsNow() {
       var _displayName = u.name;
       if (!_displayName || _displayName === uid) {
         _displayName = u.isSystem
-          ? (uid === 'wx_team' ? '聊天团队'
-             : (uid === 'wx_pay' ? '聊天支付' : '系统'))
+          ? (uid === 'sys_team' ? '聊天团队'
+             : (uid === 'sys_pay' ? '聊天支付' : '系统'))
           : ('用户 ' + uid.slice(-4));
       }
       var initial = (_displayName || '?').charAt(0).toUpperCase();
@@ -48977,6 +49860,22 @@ function _renderContactsNow() {
   }
   dom.groupList.innerHTML = grpHtml;
 
+  /* ★ 全局事件委托兜底：即使 .contact-item 重建导致绑定丢失，也能命中并打开会话 */
+  if (!window.__contactDelegationBound) {
+    window.__contactDelegationBound = true;
+    document.addEventListener('click', function (e) {
+      var el = e.target && e.target.closest ? e.target.closest('.contact-item') : null;
+      if (!el || el.__directBound) return;
+      var id = el.dataset.id, tp = el.dataset.type;
+      if (!id) return;
+      var exists = (tp === 'private') ? state.users[id] : state.groups[id];
+      
+      if (!exists) return;
+      if (state.currentTarget === id && state.currentType === tp) return;
+      selectContact(id, tp);
+      if (!getIsPC()) toggleSidebar(false);
+    }, true);
+  }
   var items = document.querySelectorAll('.contact-item');
   for (var m = 0; m < items.length; m++) {
     (function (el) {
@@ -48994,12 +49893,30 @@ function _renderContactsNow() {
       var _tapTimer = null;
       var _lastTapTime = 0;
 
+      el.__directBound = true;
       el.addEventListener('click', function (e) {
         var id = el.dataset.id;
         var tp = el.dataset.type;
         if (!id) return;
         var exists = (tp === 'private') ? state.users[id] : state.groups[id];
-        if (!exists) return;
+        
+        if (!exists) {
+          /* ★ 刷新后首点兜底：数据未就绪时主动补拉并延迟重试，避免静默无反应 */
+          try {
+            if (state.socket && state.socket.connected) {
+              if (tp === 'private') state.socket.emit('get-user-list', {});
+              else state.socket.emit('get-groups', {});
+            }
+          } catch (e) {}
+          setTimeout(function () {
+            var _ok = (tp === 'private') ? state.users[id] : state.groups[id];
+            if (_ok) {
+              if (!getIsPC()) toggleSidebar(false);
+              selectContact(id, tp);
+            }
+          }, 400);
+          return;
+        }
 
         var isMobile = !getIsPC();
         var isSelected = (state.currentTarget === id && state.currentType === tp);
@@ -49042,7 +49959,7 @@ function _renderContactsNow() {
   var onlineCount = 0;
   for (k in state.users) {
     if (state.users.hasOwnProperty(k) && state.users[k].online &&
-        k !== state.myId && k !== 'wx_team' && k !== 'wx_pay') onlineCount++;
+        k !== state.myId && k !== 'sys_team' && k !== 'sys_pay') onlineCount++;
   }
   dom.onlineCount.textContent = '🟢 ' + onlineCount + t('onlineSuffix');
   updateUnreadBtn();
@@ -49068,9 +49985,63 @@ function _renderContactsNow() {
 function updateUnreadBtn() {
 }
 
-function selectContact(id, type) {
+var _histRetry = Object.create(null);
+window._requestHistoryWithRetry = function(targetId, type) {
+  if (!state.socket || !state.socket.connected) return;
+  var key = (type === 'private' ? 'private_' : 'group_') + targetId;
+  var _r = { ts: Date.now() };
+  _histRetry[key] = _r;
+  function _send() {
+    if (!state.socket || !state.socket.connected) return;
+    try { state.socket.emit('get-history', { targetId: targetId, type: type }); } catch (e) {}
+  }
+  function _hasMsgs() {
+    var _arr = (type === 'private') ? state.messages[targetId]
+      : (state.groups[targetId] && state.groups[targetId].messages);
+    return !!(Array.isArray(_arr) && _arr.length);
+  }
+  _send();
+  /* ★ 3 秒仍无消息 → 走稳定 HTTPS 单会话兜底（绕开隧道下的 socket 大包分片） */
+  setTimeout(function () {
+    if (_histRetry[key] !== _r) return;
+    if (_hasMsgs() || state.currentTarget !== targetId || state.currentType !== type) return;
+    var _hdr = {}; try { if (state.myId) _hdr['X-User-Id'] = state.myId; } catch (e) {}
+    fetch('/api/history/session?targetId=' + encodeURIComponent(targetId) + '&type=' + encodeURIComponent(type),
+      { headers: _hdr })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (_histRetry[key] !== _r) return;
+        if (d && d.ok && Array.isArray(d.messages)) {
+          try { _handleHistoryPayload(d); } catch (e) {}
+        }
+      }).catch(function () {});
+  }, 3000);
+  /* ★ 8 秒仍无消息 → 精简 lite 参数重拉一次 */
+  setTimeout(function () {
+    if (_histRetry[key] !== _r) return;
+    if (_hasMsgs() || state.currentTarget !== targetId || state.currentType !== type) return;
+    try { state.socket.emit('get-history', { targetId: targetId, type: type, lite: true }); } catch (e) {}
+  }, 8000);
+  /* ★ 6 秒二次 HTTPS 兜底（首次登录后 socket 分片偶发全丢） */
+  setTimeout(function () {
+    if (_histRetry[key] !== _r) return;
+    if (_hasMsgs() || state.currentTarget !== targetId || state.currentType !== type) return;
+    var _hdr2 = {}; try { if (state.myId) _hdr2['X-User-Id'] = state.myId; } catch (e) {}
+    fetch('/api/history/session?targetId=' + encodeURIComponent(targetId) + '&type=' + encodeURIComponent(type) + '&_r=' + Date.now(),
+      { headers: _hdr2, cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (_histRetry[key] !== _r || !d || !d.ok) return;
+        try { _handleHistoryPayload(d); } catch (e) {}
+      }).catch(function () {});
+  }, 6000);
+};
+function selectContact(id, type) {  /* ★ 会话打开异常诊断上报 */
+  try {
+
   if (state.currentTarget && dom.msgInput && !dom.msgInput.disabled) saveDraftNow();
 
+  
   try {
     /* ★ 优化：极其激进地释放非当前会话的 Base64 大文件，防止浏览器崩溃 */
     var _trimThreshold = CLIENT_MAX_HISTORY;
@@ -49082,8 +50053,9 @@ function selectContact(id, type) {
         if (arr.length > _trimThreshold) {
             _trimClientHistory(arr);
         }
-        // 强杀大文件 Base64 缓存（图片、视频、语音）
-        for (var _i = 0; _i < arr.length; _i++) {
+        // 强杀大文件 Base64 缓存（图片、视频、语音）；限制单次扫描量，避免切会话卡顿
+        var _scanTo = Math.min(arr.length, 200);
+        for (var _i = arr.length - _scanTo; _i < arr.length; _i++) {
             var _m = arr[_i];
             if (_m && _m.fileData && typeof _m.fileData === 'string' && _m.fileData.length > 1024) {
                 // 只有存在 fileId（能从服务器重新拉）或者可以重新上传的，才删除本地缓存
@@ -49095,27 +50067,41 @@ function selectContact(id, type) {
         }
     }
 
+    var _trimCount = 0;
     for (_mk in state.messages) {
+      if (_trimCount >= 40) break;
       if (!state.messages.hasOwnProperty(_mk)) continue;
       if (_mk === id && type === 'private') continue;
       _aggressiveTrim(state.messages[_mk]);
+      _trimCount++;
     }
     for (_mk in state.groups) {
+      if (_trimCount >= 40) break;
       if (!state.groups.hasOwnProperty(_mk)) continue;
       if (_mk === id && type === 'group') continue;
       var _g2 = state.groups[_mk];
       if (_g2) _aggressiveTrim(_g2.messages);
+      _trimCount++;
     }
     // 顺手清理一下浏览器的全局大文件对象
     if (window.__blobRegistry && window.__blobRegistry.size > 50) {
         window.__blobRegistry.clear();
     }
   } catch (eTrim) { console.warn('[selectContact] trim 失败:', eTrim && eTrim.message); }
-  if (typeof stopTypingNow === 'function') stopTypingNow();
-  if (state.bulkMode && typeof exitBulkMode === 'function') exitBulkMode();
-  if (typeof clearSearch === 'function') clearSearch();
-  if (type === 'private' && !state.users[id]) return;
-  if (type === 'group' && !state.groups[id]) return;
+  /* ★ 刷新后首点健壮性：这些辅助函数任一抛错都不能阻断会话打开 */
+  try { if (typeof stopTypingNow === 'function') stopTypingNow(); } catch (e) {}
+  try { if (state.bulkMode && typeof exitBulkMode === 'function') exitBulkMode(); } catch (e) {}
+  try { if (typeof clearSearch === 'function') clearSearch(); } catch (e) {}
+  if (type === 'private' && !state.users[id]) {
+    try { if (state.socket && state.socket.connected) state.socket.emit('get-user-list', {}); } catch (e) {}
+    setTimeout(function () { if (state.users[id]) selectContact(id, type); }, 400);
+    return;
+  }
+  if (type === 'group' && !state.groups[id]) {
+    try { if (state.socket && state.socket.connected) state.socket.emit('get-groups', {}); } catch (e) {}
+    setTimeout(function () { if (state.groups[id]) selectContact(id, type); }, 400);
+    return;
+  }
   state.currentTarget = id;
   state.currentType = type;
   state.unread[id] = 0;
@@ -49147,7 +50133,7 @@ function selectContact(id, type) {
       }
     }
     if (!state.messages[id] || !state.messages[id].length) {
-      state.socket.emit('get-history', { targetId: id, type: 'private' });
+      window._requestHistoryWithRetry(id, 'private');
     }
     if (dom.mentionBtn) dom.mentionBtn.style.display = 'none';
     dom.memberBtn.style.display = 'none';
@@ -49170,7 +50156,7 @@ function selectContact(id, type) {
       }
     }
     if (!g.messages || !g.messages.length) {
-      state.socket.emit('get-history', { targetId: id, type: 'group' });
+      window._requestHistoryWithRetry(id, 'group');
     }
     if (g.disbanded) {
       if (dom.mentionBtn) dom.mentionBtn.style.display = 'none';
@@ -49203,7 +50189,7 @@ function selectContact(id, type) {
   if (dom.closeChatBtn) dom.closeChatBtn.style.display = 'inline-block';
   loadDraftForCurrent();
   state._userScrolledUp = false;
-  renderMessages();
+  renderMessages(true); /* ★ 立即渲染，消除防抖窗口期的空白 */
   renderPinnedBanner();
   renderContacts();
   try { applyChatBackground(); } catch (eBg) {}
@@ -49232,7 +50218,7 @@ function selectContact(id, type) {
     mgBtn.style.display = showManage ? '' : 'none';
   })();
 
-  var _isPayChat    = (type === 'private' && id === 'wx_pay');
+  var _isPayChat    = (type === 'private' && id === 'sys_pay');
   var _isSystemChat = (type === 'private' && isSystemUserId(id));
   var _isDisbandedChat = (type === 'group' &&
     state.groups[id] && state.groups[id].disbanded);
@@ -49243,7 +50229,7 @@ function selectContact(id, type) {
     dom.msgInput.value = '';
     dom.msgInput.placeholder = (state.lang === 'en'
       ? 'Service account — replies not supported'
-      : (id === 'wx_pay'
+      : (id === 'sys_pay'
           ? '聊天支付为服务号，不支持发送消息'
           : (id === 'SYSTEM'
               ? '系统通知为服务号，不支持发送消息'
@@ -49327,6 +50313,14 @@ function selectContact(id, type) {
         });
       }
     }
+  }
+  } catch (eSel) {
+    try {
+      console.error('[selectContact ERROR]', eSel && eSel.message, eSel && eSel.stack);
+      if (state.socket && state.socket.connected) {
+        console.error('[selectContact ERROR]', eSel);
+      }
+    } catch (e2) {}
   }
 }
 
@@ -49696,10 +50690,10 @@ function _renderMessagesNow(opts) {
     var senderName;
     if (isSelf) senderName = state.myName;
     else if (msg.from === 'system' || msg.from === 'SYSTEM' ||
-             msg.from === 'wx_pay' || msg.from === 'wx_team') {
-      if (msg.from === 'wx_pay') {
+             msg.from === 'sys_pay' || msg.from === 'sys_team') {
+      if (msg.from === 'sys_pay') {
         senderName = (state.lang === 'en') ? 'Chat Pay' : '聊天支付';
-      } else if (msg.from === 'wx_team') {
+      } else if (msg.from === 'sys_team') {
         senderName = (state.lang === 'en') ? 'Chat Team' : '聊天团队';
       } else {
         senderName = (state.lang === 'en') ? 'System' : '系统';
@@ -49884,13 +50878,14 @@ function _renderMessagesNow(opts) {
       var _acc = Number(msg.accuracy) || 0;
       var _gmaps;
       if (_hasCoord) {
-        _gmaps = 'https://uri.amap.com/marker?position=' + _lng + ',' + _lat +
-          (state.lang === 'en' ? '&name=Location' : '&name=' +
-            encodeURIComponent(_addr || '位置')) + '&callnative=0';
+        /* ★ 百度地图：经纬度标注（GCJ-02 近似，直接用 GPS 坐标） */
+        _gmaps = 'https://api.map.baidu.com/marker?location=' + _lat + ',' + _lng +
+          '&title=' + encodeURIComponent(_addr || '位置') +
+          '&content=' + encodeURIComponent(_addr || '') + '&output=html&src=lanchat';
       } else {
         /* 无坐标 → 按地点名搜索 */
-        _gmaps = 'https://uri.amap.com/search?keyword=' +
-          encodeURIComponent(_addr || '位置') + '&callnative=0';
+        _gmaps = 'https://map.baidu.com/search/' + encodeURIComponent(_addr || '位置') +
+          '?src=lanchat';
       }
       var _locTitle = _addr || (state.lang === 'en' ? 'Location' : '位置共享');
       var _locMeta;
@@ -49909,6 +50904,26 @@ function _renderMessagesNow(opts) {
         '</div>' +
         '<div class="loc-open">↗</div>' +
       '</div>';
+    } else if (msg.type === 'safety') {
+      /* ★ 安全中心风格卡片（借鉴 QQ 安全中心：渐变头 + 大标题 + 正文 + 底部分隔） */
+      var _sk = msg.safetyKind || 'warn';
+      var _grad = _sk === 'result'
+        ? 'linear-gradient(135deg,#d6eeff,#f0f8ff)'
+        : (_sk === 'punish' ? 'linear-gradient(135deg,#ffe0e6,#fff3f5)'
+           : 'linear-gradient(135deg,#dff5d8,#f4fbf0)');
+      content += '<div class="safety-card" style="max-width:340px;border-radius:14px;overflow:hidden;' +
+        'background:#fff;border:1px solid rgba(0,0,0,.06);box-shadow:0 4px 16px rgba(0,0,0,.08);' +
+        'font-family:-apple-system,\'PingFang SC\',sans-serif;">' +
+        '<div style="padding:16px 18px;background:' + _grad + ';position:relative;">' +
+        '<div style="font-size:11px;color:#666;">🛡️ ' + escapeHtml(msg.subtitle || '安全中心') + '</div>' +
+        '<div style="font-size:21px;font-weight:800;color:#1a1a1a;margin:6px 0 12px;">' +
+          escapeHtml(msg.title || '安全提醒') + '</div>' +
+        '<div style="font-size:13.5px;line-height:1.7;color:#222;white-space:pre-wrap;">' +
+          escapeHtml(msg.body || '') + '</div>' +
+        '</div>' +
+        '<div style="padding:12px 18px;border-top:1px solid #eee;display:flex;align-items:center;' +
+        'justify-content:space-between;font-size:12px;color:#888;">' +
+        '<span>查看详情</span><span>›</span></div></div>';
     } else if (msg.type === 'sticker') {
       content += '<img src="' + escapeHtml(msg.fileData) + '" class="sticker-preview" alt="' +
         escapeHtml(t('tagSticker')) + '">';
@@ -50330,7 +51345,7 @@ else if (ft.indexOf('presentation') >= 0) icon = '📙';
     }
     var showSender = !merged;
     var isSystemSender = isSystemUserId(msg.from);
-    var systemSenderBadge = (msg.from === 'wx_pay')
+    var systemSenderBadge = (msg.from === 'sys_pay')
       ? '<span style="font-size:10px;background:linear-gradient(135deg,#1e88e5,#1565c0);' +
         'color:#fff;padding:0 6px;border-radius:8px;line-height:14px;font-weight:600;' +
         'margin-left:4px;flex-shrink:0;">官方</span>'
@@ -50452,10 +51467,9 @@ else if (ft.indexOf('presentation') >= 0) icon = '📙';
     (function (im) {
       _bindOnce(im, 'click', function () {
         var src = im.dataset.src || im.src || '';
-        if (!src || src.indexOf('data:') !== 0) {
-          showToast('图片正在加载，请稍候…');
-          return;
-        }
+        /* ★ 修复：历史图片走 /api/file/<id> 直链，不再是 data: 开头；
+           只有真正无 src 时才提示，URL 一律可直接放大预览。 */
+        if (!src) { showToast('图片数据不可用'); return; }
         if (state.imagePreviewMode === 'newtab') {
           try { window.open(src, '_blank', 'noopener,noreferrer'); }
           catch (e) { showToast('无法打开新窗口'); }
@@ -51302,7 +52316,7 @@ function sendMessage() {
   if (!targetId) { showToast(t('toastPickContact')); return; }
 
   if (isSystemUserId(targetId)) {
-    if (targetId === 'wx_pay')        showToast(t('sysChatNoReplyPay'));
+    if (targetId === 'sys_pay')        showToast(t('sysChatNoReplyPay'));
     else if (targetId === 'SYSTEM')   showToast(t('sysChatNoReplySystem'));
     else                              showToast(t('sysChatNoReplyTeam'));
     return;
@@ -52064,7 +53078,9 @@ function doLogin() {
   }
   socket.on('connect', function () {
     try { if (window.__netSilentTimer) { clearTimeout(window.__netSilentTimer); window.__netSilentTimer = null; } } catch (e0c) {}
-    if (state.isLoggedIn) showConnectionStatus('hidden');
+    /* ★ 连接恢复即无条件解除 reconnect-active，避免整页 pointer-events:none 卡死 */
+    try { _hideReconnectOverlay(); } catch (e) {}
+    showConnectionStatus('hidden');
     sendLogin();
   });
   socket.on('reconnect', function () { sendLogin(); });
@@ -52301,14 +53317,13 @@ function doLogin() {
 
     if (typeof data.reconnectOverlayDelay === 'number') {
       state.reconnectOverlayDelay = data.reconnectOverlayDelay;
-      if (data.reconnectOverlayDelay === -1) {
-        if (typeof window.__hideReconnectOverlay === 'function') {
-          window.__hideReconnectOverlay();
-        }
-      }
     }
+    /* ★ 登录成功必然已连接，无条件解除重连遮罩（否则整页不可点击） */
+    try { if (typeof window.__hideReconnectOverlay === 'function') window.__hideReconnectOverlay(); } catch (e) {}
+    try { showConnectionStatus('hidden'); } catch (e) {}
 
     if (data.deviceToken) {
+      state._deviceToken = data.deviceToken;
       if (state.autoLoginEnabled) {
         saveDeviceToken(name, data.deviceToken);
         var _selfCheck = getDeviceToken(name);
@@ -52602,7 +53617,7 @@ function doLogin() {
             var _firstChat = null;
             for (var _k in state.unread) {
               if (!state.unread.hasOwnProperty(_k)) continue;
-              if (_k === 'wx_pay') continue;
+              if (_k === 'sys_pay') continue;
               var _n = state.unread[_k] || 0;
               if (_n > 0) {
                 _offlineUnread += _n;
@@ -54122,9 +55137,14 @@ function setupSocketEvents(socket) {
 
         if (_localSending || _localRead) localArr[i].status = _localStatus;
 
-        if ((localArr[i].fileId || localArr[i].fileData) &&
-            !localArr[i].fileData) {
-          localArr[i]._needsFetch = true;
+        /* ★ 修复：本地已持有 fileData（刚发图片）时绝不清 _needsFetch，
+           避免乐观消息被服务端回显覆盖成「文件已被清理」 */
+        if (localArr[i].fileData) {
+          localArr[i]._needsFetch = false;
+          localArr[i].fileDataMissing = false;
+        } else if (localArr[i].fileId) {
+          localArr[i]._needsFetch = false; /* 改用 /api/file/<id> 直链 */
+          localArr[i].fileDataMissing = false;
         }
 
         if (incoming.readUsers && Array.isArray(incoming.readUsers)) {
@@ -54168,7 +55188,7 @@ function setupSocketEvents(socket) {
     for (k in state.users) {
       if (state.users.hasOwnProperty(k) && !nu[k]) {
         var old = state.users[k];
-        if (old.isSystem || k === 'wx_team' || k === 'wx_pay') {
+        if (old.isSystem || k === 'sys_team' || k === 'sys_pay') {
           nu[k] = old;
           continue;
         }
@@ -54202,7 +55222,14 @@ function setupSocketEvents(socket) {
       var _oumUL = $id('onlineUsersModal');
       if (_oumUL && _oumUL.classList.contains('open')) renderOnlineUsers();
     } catch (eUL) {}
-    if (state.currentTarget && state.currentType === 'private' && !state.users[state.currentTarget]) clearSelection();
+    if (state.currentTarget && state.currentType === 'private' && !state.users[state.currentTarget]) {
+      /* ★ 刷新时序兜底：延迟复查，避免列表尚未到达时误清当前会话 */
+      var _tid = state.currentTarget;
+      setTimeout(function () {
+        if (state.currentTarget === _tid && state.currentType === 'private' &&
+            !state.users[_tid]) clearSelection();
+      }, 800);
+    }
   });
   socket.on('user-joined', function (u) {
     if (u && u.profile && state.users[u.id]) {
@@ -54282,6 +55309,54 @@ function setupSocketEvents(socket) {
     }
   });
 
+  /* ★ 群通知（仅群主收到） */
+  socket.on('group-owner-notice', function (d) {
+    if (d && d.text) showToast('👥 ' + (d.groupName ? '[' + d.groupName + '] ' : '') + d.text);
+  });
+  /* ★ 安全中心卡片通知 */
+  socket.on('safety-notice', function (card) {
+    if (!card) return;
+    try {
+      var _sid = card.safetyKind === 'result' ? (card.reportId || 'SYSTEM') : 'SYSTEM';
+      addMessage(_sid, {
+        msgId: card.id || generateMsgId(), from: 'SYSTEM', fromName: '安全中心',
+        content: '', type: 'safety', safetyKind: card.safetyKind,
+        title: card.title, subtitle: card.subtitle, body: card.body,
+        time: new Date().toLocaleString('zh-CN', { hour12: false }),
+        recalled: false, recalledBy: null, readUsers: []
+      }, 'private');
+      if (!state.users['SYSTEM']) state.users['SYSTEM'] = { id: 'SYSTEM', name: '系统', online: true, isSystem: true };
+      renderContacts();
+      showToast('🛡️ ' + (card.title || '安全中心通知'));
+    } catch (e) {}
+  });
+      try {
+      socket.on('friend-snapshot', function (s) {
+        if (s) {
+          /* ★ 防旧快照覆盖新开关状态 */
+          if (_friendSnap._ts && s._ts && Number(s._ts) < Number(_friendSnap._ts)) return;
+          _friendSnap = s;
+          var c = document.getElementById('friendAutoAccept'); if (c) c.checked = !!s.autoAccept;
+          ['friendReqDot','mobileFriendDot'].forEach(function(id){
+            var d=document.getElementById(id);
+            if(d){ if((s.requests||[]).length>0){d.style.display='block';d.textContent=(s.requests||[]).length>99?'99+':String((s.requests||[]).length);} else d.style.display='none'; }
+          });
+          renderReqList();
+          if (typeof renderOnlineUsers === 'function') renderOnlineUsers();
+          try { renderFriendsModal(); } catch (e) {}
+          /* ★ 好友开关切换/申请状态变化后，立即刷新私聊列表 */
+          if (typeof renderContacts === 'function') renderContacts();
+        }
+      });
+      socket.on('friend-request-received', function (d) {
+        showToast('📩 ' + (d && d.name || '有人') + ' 申请添加你为好友');
+        refreshSnap();
+      });
+      socket.on('friend-added', function (d) {
+        showToast('✅ 已与 ' + (d && d.name || '对方') + ' 成为好友');
+        refreshSnap();
+      });
+    } catch (e) {}
   socket.on('group-invite-received', function (d) {
     if (!d) return;
     if (!state.groupInvites) state.groupInvites = [];
@@ -54507,7 +55582,7 @@ function setupSocketEvents(socket) {
           }
         }
       }
-      if (k === 'wx_pay') state.unread[k] = 0;
+      if (k === 'sys_pay') state.unread[k] = 0;
       state.messages[k].sort(function (a, b) { return parseMsgTime(a) - parseMsgTime(b); });
     }
     for (k in d.group) {
@@ -54550,13 +55625,23 @@ function setupSocketEvents(socket) {
     if (state.currentTarget) renderMessages();
   });
   /* 聊天记录处理主体（gzip解压后复用） */
-  function _handleHistoryPayload(payload) {
+  /* ★ 修复进群/私聊消息空白：大历史在隧道下可能丢包，超时自动重试 */
+function _handleHistoryPayload(payload) {
     var targetId = payload.targetId, type = payload.type;
     var arr = payload.messages || [];
     var _hk = (type === 'private' ? 'private_' : 'group_') + targetId;
     state.historyHasMore[_hk] = (payload.hasMore === true) ||
       (arr.length >= CLIENT_HISTORY_PAGE);
     state.historyLoading[_hk] = false;
+    delete _histRetry[_hk]; /* ★ 已收到历史，取消重试 */
+    /* ★ 实验性缓存：服务端返回空历史时，先用本地缓存渲染（避免进入空白） */
+    if (!arr.length && _uiCacheEnabled()) {
+      var _cached = _uiCacheRead(_hk);
+      if (_cached && _cached.length) {
+        arr = _cached;
+        state.historyHasMore[_hk] = false;
+      }
+    }
 
     var _anyNew = false;
 
@@ -54600,8 +55685,59 @@ function setupSocketEvents(socket) {
       if (_anyNew) renderMessages();
       else _updateHistoryLoaderOnly(_hk);
     }
+    /* ★ 写本地缓存（仅开启实验性功能时） */
+    if (_uiCacheEnabled() && arr.length) {
+      var _curArr = (type === 'private') ? state.messages[targetId]
+        : (state.groups[targetId] && state.groups[targetId].messages);
+      if (_curArr && _curArr.length) _uiCacheWrite(_hk, _curArr);
+    }
   }
-  socket.on('history', function (payload) {
+  /* ===== ★ v0.46.0：实验性本地缓存（界面/聊天记录） =====
+   开启后把已加载的聊天记录存 localStorage，下次打开优先用缓存显示（不占数据传输），
+   服务端历史到达后再覆盖；版本号变化自动清空，避免旧数据错乱。 */
+var _UI_CACHE_KEY = 'lanchat_ui_cache';
+var _UI_CACHE_VER = (typeof CHANGELOG_DATA !== 'undefined' && CHANGELOG_DATA.length)
+  ? String(CHANGELOG_DATA[0].v) : '0';
+function _uiCacheEnabled() {
+  try { return localStorage.getItem('set_cacheHistory') === '1'; } catch (e) { return false; }
+}
+function _uiCacheRead(key) {
+  if (!_uiCacheEnabled()) return null;
+  try {
+    var o = JSON.parse(localStorage.getItem(_UI_CACHE_KEY) || '{}');
+    if (o && o.v === _UI_CACHE_VER && o.d && Array.isArray(o.d[key])) return o.d[key];
+  } catch (e) {}
+  return null;
+}
+function _uiCacheWrite(key, msgs) {
+  if (!_uiCacheEnabled()) return;
+  try {
+    var o = JSON.parse(localStorage.getItem(_UI_CACHE_KEY) || '{}');
+    if (!o || o.v !== _UI_CACHE_VER) { o = { v: _UI_CACHE_VER, d: {} }; }
+    /* 精简缓存：只保留渲染必需字段，控制体积（单会话最多 60 条） */
+    o.d[key] = (msgs || []).slice(-60).map(function (m) {
+      return { msgId: m.msgId, from: m.from, fromName: m.fromName, content: m.content,
+        type: m.type, time: m.time, ts: m.ts, fileId: m.fileId, duration: m.duration,
+        recalled: m.recalled, recalledByName: m.recalledByName, mention: m.mention,
+        readUsers: m.readUsers };
+    });
+    var ks = Object.keys(o.d);
+    if (ks.length > 40) delete o.d[ks[0]];
+    var _s = JSON.stringify(o);
+    try { localStorage.setItem(_UI_CACHE_KEY, _s); }
+    catch (eQ) {
+      /* 配额不足：逐步淘汰最老会话直到写成功 */
+      var _ks2 = Object.keys(o.d);
+      while (_ks2.length > 1) {
+        delete o.d[_ks2.shift()];
+        try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(o)); return; } catch (e2) {}
+      }
+      localStorage.removeItem(_UI_CACHE_KEY);
+    }
+  } catch (e) {}
+}
+function _uiCacheClear() { try { localStorage.removeItem(_UI_CACHE_KEY); } catch (e) {} }
+socket.on('history', function (payload) {
     if (payload && payload.compressed && payload.gz) {
       (function (pk) {
         try {
@@ -54648,7 +55784,7 @@ socket.on('history-more', function (payload) {
         // 前两次丢失，重新拉取最新记录来重置游标，保证按钮不死锁
         state.historyHasMore[hk] = true; 
         if (state.socket && state.socket.connected) {
-          state.socket.emit('get-history', { targetId: targetId, type: type });
+          _requestHistoryWithRetry(targetId, type);
         }
         if (state.currentTarget === targetId && state.currentType === type) {
           _updateHistoryLoaderOnly(hk); // 恢复按钮为可点击状态
@@ -54706,9 +55842,7 @@ socket.on('history-more', function (payload) {
             : '已到达最早的消息');
         } else {
           state.historyHasMore[hk] = true;
-          showToast(state.lang === 'en'
-            ? 'No new messages loaded, tap again'
-            : '本批未加载到新消息，可再次点击重试');
+          /* 静默处理偶发空批，避免部分设备频繁弹提示 */
         }
       }
       if (state.currentTarget === targetId && state.currentType === type) {
@@ -55077,13 +56211,25 @@ socket.on('history-more', function (payload) {
         }
       }
 
+      /* ★ 过滤无效成员，防止群成员列表出现空账号/重复 UID */
+      var _validMem = [];
+      for (var _mi2 = 0; _mi2 < _mem.length; _mi2++) {
+        if (_mem[_mi2] && _validMem.indexOf(_mem[_mi2]) === -1) _validMem.push(_mem[_mi2]);
+      }
       ng[g.id] = {
         id: g.id, name: g.name, owner: g.owner,
-        members: _mem,
+        members: _validMem,
         titles: g.titles || {},
+        perms: g.perms || {}, /* ★ 群权限 */
         announcement: g.announcement || '',
         announcements: g.announcements || [], /* ★ 修复客户端刷新后公告丢失 */
-        muted: g.muted || {},
+        muted: (function(){
+          var _m = {};
+          var _src = g.muted || {};
+          for (var _k in _src) if (Object.prototype.hasOwnProperty.call(_src,_k)) _m[_k]=_src[_k];
+          if (g.id === 'global_chat' && _m[state.myId] === undefined) _m[state.myId] = true;
+          return _m;
+        })(), /* ★ 全站共同聊天默认免打扰 */
         allMuted: !!g.allMuted,
         files: g.files || [],
         albums: g.albums || [],
@@ -55110,7 +56256,12 @@ socket.on('history-more', function (payload) {
       dom.announcement.classList.remove('show');
       dom.announcement.textContent = '';
     }
-    if (state.currentTarget && state.currentType === 'group' && !state.groups[state.currentTarget]) clearSelection();
+    if (state.currentTarget && state.currentType === 'group' && !state.groups[state.currentTarget]) {
+      setTimeout(function () {
+        if (state.currentTarget && state.currentType === 'group' &&
+            !state.groups[state.currentTarget]) clearSelection();
+      }, 800);
+    }
     if (state.currentType === 'group' &&
         typeof renderGroupSidePanel === 'function') {
       renderGroupSidePanel();
@@ -56555,6 +57706,10 @@ socket.on('history-more', function (payload) {
         break;
       }
     }
+    if (d.reason === 'not-friend') {
+      showToast('🔒 请先添加对方为好友（在「👥 全部用户」中申请）');
+      if (typeof openOnlineUsersModal === 'function') setTimeout(openOnlineUsersModal, 400);
+    }
     if (state.currentTarget === targetId && state.currentType === 'private') renderMessages();
   });
   socket.on('disconnect', function () {
@@ -57290,6 +58445,51 @@ dom.refreshBtn.addEventListener('click', function () {
   state.socket.emit('get-groups');
   showToast(t('toastRefreshOk'));
 });
+(function bindGroupInvites(){
+  var btns=[document.getElementById('groupInvitesBtn'),document.getElementById('sidebarInvitesBtn')].filter(Boolean);
+  var modal=document.getElementById('groupInvitesModal');
+  var listEl=document.getElementById('groupInvitesList');
+  var closeBtn=document.getElementById('closeGroupInvites');
+  var badge=document.getElementById('mobileInvitesBadge');
+  if(!btns.length||!modal||!listEl)return;
+  function setBadge(n){
+    if(!badge)return;
+    if(n>0){badge.style.display='block';badge.textContent=n>99?'99+':String(n)}else badge.style.display='none';
+  }
+  function render(invites){
+    listEl.innerHTML='';
+    setBadge(invites.length);
+    if(!invites||!invites.length){listEl.innerHTML='<div style="color:var(--text-muted);text-align:center;padding:20px;">暂无待处理的入群邀请</div>';return}
+    invites.forEach(function(inv){
+      var d=document.createElement('div');
+      d.style.cssText='padding:10px 4px;border-bottom:1px solid rgba(128,128,128,.15);';
+      d.innerHTML='<div style="font-size:14px;font-weight:600;">👥 '+escapeHtml(inv.groupName||'群聊')+'</div>'+
+        '<div style="font-size:12px;color:var(--text-muted);margin:4px 0;">来自：'+escapeHtml(inv.inviterName||inv.inviterId||'某人')+'</div>';
+      var row=document.createElement('div');row.style.cssText='display:flex;gap:8px;margin-top:6px;';
+      var yes=document.createElement('button');yes.textContent='✅ 同意';
+      yes.style.cssText='padding:6px 14px;border:0;border-radius:14px;background:#07c160;color:#fff;cursor:pointer;font-size:12px;';
+      yes.onclick=function(){state.socket.emit('accept-group-invite',{inviteId:inv.id});d.remove();setBadge(Math.max(0,(parseInt(badge&&badge.textContent||'0',10)||1)-1));};
+      var no=document.createElement('button');no.textContent='❌ 拒绝';
+      no.style.cssText='padding:6px 14px;border:1px solid #888;border-radius:14px;background:transparent;color:var(--text-muted);cursor:pointer;font-size:12px;';
+      no.onclick=function(){state.socket.emit('reject-group-invite',{inviteId:inv.id});d.remove();setBadge(Math.max(0,(parseInt(badge&&badge.textContent||'0',10)||1)-1));};
+      row.appendChild(yes);row.appendChild(no);d.appendChild(row);listEl.appendChild(d);
+    });
+  }
+  function load(){
+    listEl.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:16px;">加载中…</div>';
+    if(!state.socket||!state.socket.connected){render([]);return}
+    try{state.socket.emit('group-invites-get',{},function(r){render(r&&r.invites||[])});}
+    catch(e){render([])}
+  }
+  btns.forEach(function(b){b.addEventListener('click',function(e){e.stopPropagation();modal.classList.add('open');load()})});
+  if(closeBtn)closeBtn.addEventListener('click',function(){modal.classList.remove('open')});
+  modal.addEventListener('click',function(e){if(e.target===modal)modal.classList.remove('open')});
+  /* 收到新邀请时实时刷新角标（与 PC 同步） */
+  var _origOn=state.socket&&state.socket.on;
+  if(_origOn){try{state.socket.on('group-invite-received',function(){setTimeout(load,300)})}catch(e){}}
+  /* 打开应用时静默拉取一次角标 */
+  setTimeout(function(){if(state.socket&&state.socket.connected){try{state.socket.emit('group-invites-get',{},function(r){setBadge((r&&r.invites||[]).length)})}catch(e){}}},1200);
+})();
 dom.refreshContactsBtn.addEventListener('click', function () {
   try { if (window.requestHistoryBulk) window.requestHistoryBulk(true); } catch (eGH) {}
   state.socket.emit('get-groups');
@@ -57846,7 +59046,7 @@ dom.inviteMembersBtn.addEventListener('click', function () {
     var cards = [
       { n: s.users.total,   l: '总用户', c: '#07c160' },
       { n: s.users.online,  l: '在线',   c: '#4ade80' },
-      { n: s.messages.total,l: '消息总数', c: '#1976d2' },
+      { n: s.messages.total,l: '消息总数（磁盘）', c: '#1976d2' },
       { n: s.messages.today,l: '今日消息', c: '#ff9800' },
       { n: s.groups,        l: '群组',   c: '#9c27b0' },
       { n: s.music,         l: '音乐',   c: '#e91e63' },
@@ -58012,6 +59212,22 @@ dom.adminModal.addEventListener('click', function (e) {
   }
 });
 
+(function bindCacheSetting(){
+  var cb=document.getElementById('setCacheHistory');
+  var clr=document.getElementById('clearUiCacheBtn');
+  try{
+    var on=localStorage.getItem('set_cacheHistory')==='1';
+    if(cb)cb.checked=on;
+  }catch(e){}
+  if(cb)cb.addEventListener('change',function(){
+    try{localStorage.setItem('set_cacheHistory',cb.checked?'1':'0');}catch(e){}
+    if(!cb.checked){try{_uiCacheClear();}catch(e){}}
+    showToast(cb.checked?'🧪 本地记录缓存已开启（实验性）':'已关闭并清除本地缓存');
+  });
+  if(clr)clr.addEventListener('click',function(){
+    try{_uiCacheClear();showToast('本地缓存已清除');}catch(e){}
+  });
+})();
 if (dom.adminGlobalAnnounceBtn) {
   dom.adminGlobalAnnounceBtn.addEventListener('click', function () {
     if (!state.isAdmin) { showToast(t('toastNotAdmin')); return; }
@@ -58971,7 +60187,7 @@ function updateTitleUnread() {
   var total = 0;
   for (var k in state.unread) {
     if (state.unread.hasOwnProperty(k)) {
-      if (k === 'wx_pay') continue;
+      if (k === 'sys_pay') continue;
       total += state.unread[k] || 0;
     }
   }
@@ -65706,6 +66922,7 @@ function stopSpeak() {
     _speakUtter = null;
   }
 }
+var _friendSnap = { friends:null, requests:[], sentRequests:[], autoAccept:false, enabled:true, _ts:0 }; /* friends=null 表示尚未加载，不提前过滤 */
 var _translateCache = {};
 /* ★ v0.38.0：多目标语言 */
 var TR_LANGS = {
@@ -66252,6 +67469,43 @@ function exportCurrentChat(format) {
   var b1 = $id('exportTxtBtn');
   var b2 = $id('exportJsonBtn');
   var b3 = $id('exportHtmlBtn');
+/* ★ 整体聊天记录导出/导入 */
+(function bindHistoryIO(){
+  var wrap = document.getElementById('exportTxtBtn');
+  if (!wrap) return;
+  var box = document.createElement('div');
+  box.style.cssText = 'margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;';
+  box.innerHTML =
+    '<button type="button" id="allExportBtn" style="padding:7px 14px;border:1px solid #07c160;border-radius:16px;background:rgba(7,193,96,.1);color:#07c160;cursor:pointer;font-size:13px;">📦 导出全部记录</button>' +
+    '<button type="button" id="allImportBtn" style="padding:7px 14px;border:1px solid #1e88e5;border-radius:16px;background:rgba(30,136,229,.1);color:#1e88e5;cursor:pointer;font-size:13px;">📥 导入记录</button>' +
+    '<input type="file" id="allImportFile" accept="application/json,.json" style="display:none;">';
+  wrap.parentNode.insertBefore(box, wrap.nextSibling);
+  var eb=document.getElementById('allExportBtn'), ib=document.getElementById('allImportBtn'), fb=document.getElementById('allImportFile');
+  if (eb) eb.addEventListener('click', function(){
+    var _hdr = {}; try { if (state.myId) _hdr['X-User-Id'] = state.myId; } catch (e) {}
+    fetch('/api/history/export-all', { headers: _hdr }).then(function(r){ if(!r.ok) throw new Error('导出失败'); return r.blob(); })
+      .then(function(b){ var a=document.createElement('a'); a.href=URL.createObjectURL(b); a.download='lanchat-history-'+Date.now()+'.json'; a.click(); setTimeout(function(){URL.revokeObjectURL(a.href)},1000); showToast('已导出全部记录'); })
+      .catch(function(e){ showToast('导出失败：'+e.message); });
+  });
+  if (ib && fb) {
+    ib.addEventListener('click', function(){ fb.click(); });
+    fb.addEventListener('change', function(){
+      var f=fb.files&&fb.files[0]; if(!f)return;
+      var rd=new FileReader();
+      rd.onload=function(ev){
+        try{
+          var d=JSON.parse(ev.target.result);
+          if(!d||!d.sessions) throw new Error('文件格式不对');
+          var _ih={'Content-Type':'application/json'}; try { if (state.myId) _ih['X-User-Id']=state.myId; } catch(e) {}
+          fetch('/api/history/import-all',{method:'POST',headers:_ih,body:JSON.stringify(d)})
+            .then(function(r){return r.json()}).then(function(o){ showToast(o&&o.ok?('导入完成：新增 '+o.added+' 条'):('导入失败：'+(o&&o.error||'未知'))); if(o&&o.ok&&state.socket)state.socket.emit('get-history',{targetId:state.currentTarget,type:state.currentType}); })
+            .catch(function(e){showToast('导入失败：'+e.message)});
+        }catch(e){showToast('导入失败：'+e.message)}
+      };
+      rd.readAsText(f); fb.value='';
+    });
+  }
+})();
   if (b1) b1.addEventListener('click', function () { exportCurrentChat('txt'); });
   if (b2) b2.addEventListener('click', function () { exportCurrentChat('json'); });
   if (b3) b3.addEventListener('click', function () { exportCurrentChat('html'); });
@@ -73882,6 +75136,17 @@ window.updateMobileMePage = updateMobileMePage;
     if (b) b.addEventListener('click', function () {
       if (dom.musicBtn) dom.musicBtn.click();
     });
+    /* ★ 移动端与 PC 功能同步：发现页直达测评/AI/公告/轻量版 */
+    [['mpMbtiBtn','/mbti'],['mpAiBtn','/ai'],['mpNoticeBtn','/notice'],['mpLiteBtn','/lite']].forEach(function(pair){
+      var el=document.getElementById(pair[0]);
+      if(el)el.addEventListener('click',function(){ window.open(location.origin+pair[1],'_blank','noopener,noreferrer'); });
+    });
+    b = document.getElementById('mpFriendsBtn');
+    if (b) b.addEventListener('click', function () { if (typeof openFriendsModal === 'function') openFriendsModal(); });
+    b = document.getElementById('mpAllUsersBtn');
+    if (b) b.addEventListener('click', function () {
+      if (typeof openOnlineUsersModal === 'function') openOnlineUsersModal();
+    });
     b = document.getElementById('mpWebsiteBtn');
     if (b) b.addEventListener('click', function () {
       var url = state.officialWebsite || (location.origin + '/gw');
@@ -74030,7 +75295,7 @@ window.updateMobileMePage = updateMobileMePage;
     var total = 0;
     for (var k in state.unread) {
       if (!state.unread.hasOwnProperty(k)) continue;
-      if (k === 'wx_pay') continue;
+      if (k === 'sys_pay') continue;
       total += (state.unread[k] || 0);
     }
     if (total > 0) {
@@ -74321,7 +75586,7 @@ function openAnnouncementModal(gid) {
       html += '<div style="font-size:14px;line-height:1.6;white-space:pre-wrap;">' + escapeHtml(a.text) + '</div>';
       html += '<div style="font-size:12px;color:var(--text-muted);margin-top:8px;display:flex;justify-content:space-between;align-items:center;">';
       html += '<span>' + escapeHtml(a.author || '') + ' · ' + formatFullTime(a.time) + '</span>';
-      if (g.owner === state.myId || state.isAdmin) {
+      if ((g.owner === state.myId || state.isAdmin) && gid !== 'global_chat') {
         html += '<div>';
         html += '<button class="btn-cancel" style="padding:2px 8px;font-size:12px;border-radius:4px;margin-right:4px;" onclick="toggleAnnouncementPin(\'' + gid + '\',\'' + a.id + '\')">' + (a.pinned ? '取消置顶' : '置顶') + '</button>';
         html += '<button class="btn-cancel" style="padding:2px 8px;font-size:12px;border-radius:4px;color:#fa5151;" onclick="deleteAnnouncement(\'' + gid + '\',\'' + a.id + '\')">删除</button>';
@@ -74336,7 +75601,7 @@ function openAnnouncementModal(gid) {
 window.toggleAnnouncementPin = function(gid, annId) {
   var g = state.groups[gid];
   if (!g) return;
-  var a = (g.announcements||[]).find(function(x){return x.id===annId;});
+  var a = null; for (var _ai2=0;_ai2<(g.announcements||[]).length;_ai2++) { if (g.announcements[_ai2] && g.announcements[_ai2].id===annId) { a=g.announcements[_ai2]; break; } }
   if (!a) return;
   state.socket.emit('group-announce-pin', { groupId: gid, annId: annId, pinned: !a.pinned });
   setTimeout(function(){ openAnnouncementModal(gid); }, 150);
@@ -74358,7 +75623,8 @@ function updateChatAnnouncementDisplay(g) {
     dom.announcement.onclick = null;
     return;
   }
-  var topAnn = anns.find(function(a) { return a.pinned; }) || anns[0];
+  var topAnn = anns[0];
+  for (var _ai = 0; _ai < anns.length; _ai++) { if (anns[_ai] && anns[_ai].pinned) { topAnn = anns[_ai]; break; } }
   dom.announcement.innerHTML = '📢 ' + escapeHtml(topAnn.text) +
     ' <button class="ann-tr-btn" title="翻译公告" style="margin-left:8px;padding:1px 7px;' +
     'border:1px solid rgba(255,255,255,.45);border-radius:8px;background:transparent;' +
@@ -75887,6 +77153,84 @@ console.log('🚀 客户端已加载，等待登录');
 
 var CHANGELOG_DATA = [
   {
+    v: '0.45.0', d: '2026-12-24', t: '好友体系 · 全站共同聊天 · 地图与移动端 · 稳定性汇总',
+    s: {
+      Added: [
+        '新增好友体系：需互为好友才能发私聊，支持好友申请/同意/拒绝/删除与自动同意开关（默认关）',
+        'PC / 移动端 / lite 各自新增「全站用户」界面，可搜索用户、发起加好友、处理申请',
+        '历史消息加载去防抖并新增 HTTPS 单会话兜底 /api/history/session，修复移动端与刚进聊天偶发空白',
+        '修复刷新后点击会话崩溃（ReferenceError: _requestHistoryWithRetry is not defined）：该函数被压缩器移除，改为 window 挂载确保运行时存在；同时修复重连遮罩残留导致整页不可点击',
+        '停服全量迁移 files 全部旧 UID，修复群聊丢失/成员空账号与钱包；修复 lite 重复私聊、PC/gw 默认折叠顶栏、群公告置顶/删除按钮、管理员统计消息总数改为磁盘真实条数',
+        '修复 UID 迁移后群聊/私聊列表异常（群成员与 owner 旧 UID 残留、重复成员）；合并重复好友入口；lite 顶栏新增消息未读红点；API 改登录验证防直连并新增 /api/user/list、/api/groups；命令行帮助大焕新并新增 api/apitest',
+        '深度优化：名片数据改走按需 /api/profile（只读放行、socket 失败回退）、lite 进一步精简、四语言词条补全、命令行 help 100 项全覆盖核对并补齐 kfopen',
+        '注册 UID 改为 0000000001 起累积并排队防重、旧用户按注册时间一次性迁移；全面更新命令行 help/friends/uidnext/uidmap；修复自己显示为好友、只读模式误拦正常请求与好友写操作；新增独立好友界面与红点、/api/profile 按需名片、lite CSS 精简、4 语言适配',
+        '修复隧道 transport error 后重连遮罩残留导致整页 pointer-events:none、刷新后点不开会话/标题不变：connect 与 login-success 无条件解除遮罩，并移除全局 pointer-events 锁',
+        '修复刷新后首点会话空白/标题未变、移动端再次点击误报「已退出当前会话」：撤销提前标记 currentTarget 的回归，保护 selectContact 辅助调用，改为立即渲染消息',
+        '刷新后首点会话兜底：点击时数据未就绪主动补拉 get-user-list/get-groups 并延迟重试；延迟复查避免 user-list/group-list 误清当前会话；新增 get-user-list 事件',
+        '修复刷新后首次点击私聊/群聊仍停在「请选择...」：selectContact 立即标记当前会话；修复全站群默认免打扰被重复字段覆盖；限制会话切换时的内存清理扫描量以提升性能',
+        '好友体系切换与刷新稳定：监听移入 setupSocketEvents、未加载前不过滤私聊、关闭时完全旁路好友界面与操作；历史加载二次 HTTPS 兜底；静默偶发空批提示',
+        '好友体系切换稳定性：广播覆盖全部在线连接、快照时间戳防旧覆盖、关闭时隐藏并禁用加好友/删除/备注',
+        '好友体系开关（friends on|off，仅命令行，关闭保留数据并实时广播）、非好友不在私聊列表显示、已申请好友可见、一次性旧版兼容迁移（含头像用户与白名单）、名片加为好友/删除好友、移动端更多折叠入口',
+        '「🌐 全站共同聊天」群：全员自动进入、不可退出/解散/踢人/改公告与权限、默认免打扰',
+        '进群/退群/移出群系统消息；/jb 举报管理新增批准处罚（警告/禁言/封禁）与安全中心风格卡片通知',
+        '好友体系开关（friends on|off，仅命令行，关闭保留数据）、非好友不在私聊列表显示、三端「想加你为好友」列表与红点、删除好友/备注',
+        '旧版本兼容：双方已有私聊记录的自动视为好友；系统用户不受好友限制',
+        '移动端侧栏顶部新增「📨 邀你进群」入口与待处理角标，PC/移动端邀请功能同步',
+        '移动端「发现」页新增人格测评 / AI 助手 / 公告中心 / 轻量版入口',
+        'PC 端官网导航分类也可点击折叠/展开（默认展开）',
+        '地图选点改为可点击瓦片地图：点击任意位置即得坐标并自动填入，一键发送（GCJ-02→BD-09 转换适配百度地图）',
+        '地图选点新增「📍 一键发送我的当前位置」大按钮，无需输入坐标',
+        'lite 发送失败新增「重试」按钮，强化消息/文件发送状态显示',
+        '界面缓存写入配额不足时自动裁剪，提升稳定性',
+        '/gy 官网导航新增移动端折叠菜单',
+        '/gw 官网导航改为按「介绍 / 工具 / 社区」分类折叠，移动端可逐级展开',
+        '主界面/lite 实验性本地记录缓存：开关 + 清除按钮，版本更新自动清空',
+        '新增实验性「本地记录缓存」：主界面/lite 可开启，聊天记录缓存在本机，下次打开优先显示缓存减少传输；版本更新自动清空',
+        '主界面设置新增缓存开关与清除按钮，lite 登录页新增缓存开关',
+        '/download、/gy 页面加入 GitHub 开源地址',
+        '地图选点新增地址搜索：输入地点名即可一键发送位置（服务端地理编码代理），无需手动填坐标',
+        '地图选点支持「使用并发送」，关闭弹层/点遮罩均可关闭',
+        '位置发送改用百度地图，并支持在地图上选点',
+        '只读模式新增自动调度总开关（readonly auto on|off）',
+        '新增「邀你进群」按钮：列出待处理的入群邀请，可同意/拒绝',
+        '新增仅群主可见的进群/退群通知',
+        '新增整体聊天记录导出/导入（管理员）',
+        '添加 GitHub 开源地址到关于面板与开源软件页面'
+      ],
+      Changed: [
+        '服务端历史消息内存保留按会话数动态调整（500→300/150/80），旧消息自动归档磁盘按需回源',
+        'SQLite 每 6 小时增量 VACUUM + WAL 截断，回收碎片'
+      ],
+      Fixed: [
+        '修复移动端侧栏顶部「邀你进群」按钮与新建群聊按钮重叠错位，改为 flex 依次排列',
+        '修复启动致命错误 ReferenceError: parts is not defined（/gy 汉堡菜单 JS 误插到顶层）',
+        'PC 公告改由群侧栏显示，移动端用顶栏公告，避免两端串扰',
+        '修复发图片后立即显示「文件已被清理」：合并回显消息时不再误清本地 fileData',
+        '修复历史图片无法放大：点击预览支持 /api/file/<id> 直链，不再只认 data: 前缀',
+        '修复 PC 端始终显示移动端版公告：PC 使用独立公告样式',
+        '修复群公告弹窗在旧浏览器因 Array.find 不支持而打不开',
+        '系统用户 uid 改为 sys_team / sys_pay，并自动迁移历史数据（兼容旧 uid）',
+        '修复 /gw 顶栏重复的「轻量版」导航项',
+        '修复群权限不保存（perms 全链路补齐）',
+        '修复群权限不保存：perms 字段全链路补齐（保存/加载/广播/客户端）',
+        '修复官网 /gw 顶栏重复的「轻量版」导航项',
+        '修复群权限设置重启后丢失：saveGroups 未保存 perms、加载/广播未含 perms，现全链路补齐',
+        '修复 emitToUser 裁剪群列表时丢失公告与权限字段',
+        '修复 PC 端群公告被 CSS 强制 display:none 导致不显示的问题',
+        '修复旧浏览器 Array.find 导致的公告渲染中断',
+        '修复地图选点弹层无法关闭：事件监听独立于主弹层状态',
+        '地图选点改为「使用并发送」，输入坐标与地点名后直接发送位置',
+        '修复旧浏览器不支持 Array.find 导致群公告不显示',
+        '整体聊天记录导出/导入不再需要管理员：普通用户可导出自己参与的私聊与群聊',
+        '修复移动端设置旧浏览器无法滑动、二级页关闭、一/二级返回按钮',
+        '确认群公告保存与显示正常',
+        '修复部分设备首次登录提示「密码错误」：兼容大写十六进制 SHA-256 输入，统一大小写校验',
+        '修复密保答案永远错误：原实现用随机盐的 hashSecret 直接比较（永远不等），改用统一校验入口 verifySecretAny',
+        '清理已删除功能残留的历史注释'
+      ]
+    }
+  },
+  {
     v: '0.44.0', d: '2026-12-17', t: '公告界面升级 · 移动端设置修复 · 发布清理',
     s: {
       Added: [
@@ -77096,16 +78440,8 @@ function _readonlyHttpAllowed(req) {
   if (p.indexOf('/socket.io') === 0) return true;
   if (READONLY_HTTP_OK[p] === 1) return true;
   
-  /* ★ 高优先级只读规则：所有 GET 请求的 api 获取类接口可以直接放行 */
-  /* 如果你有其它需要放行的只读 API，可以在此扩展 */
-  if (req.method === 'GET' && p === '/api/vapid-public-key') return true;
-  
-  return false;
-}
-function _readonlyHttpAllowed(req) {
-  var p = String(req.path || '');
-  if (p.indexOf('/socket.io') === 0) return true;
-  if (READONLY_HTTP_OK[p] === 1) return true;
+  /* ★ 只读规则：所有 GET 查询类 API 与页面放行（POST/PUT/DELETE 仍拦截） */
+  if (req.method === 'GET' || req.method === 'HEAD') return true;
   return false;
 }
 app.use(function (req, res, next) {
@@ -77135,7 +78471,7 @@ app.use(function (req, res, next) {
 });
 
 /* ===== /lite 轻量版：手表/小屏设备的极简聊天页（gzip内嵌，仅约3KB） ===== */
-var LITE_HTML_GZ_B64 = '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';
+var LITE_HTML_GZ_B64 = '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';
 /* ===== /notice：公告中心（gzip 内嵌，公开查看，管理员设置） ===== */
 var NOTICE_HTML_GZ_B64 = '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';
 app.get('/notice', function (req, res) {
@@ -78060,6 +79396,15 @@ app.get('/gw', function (req, res) {
     '.nav-menu{display:flex;gap:20px;margin-left:auto;font-size:14.5px;color:var(--tx-2);font-weight:500;white-space:nowrap;}',
     '.nav-menu a{transition:color .2s;white-space:nowrap;}',
     '.nav-menu a:hover{color:var(--accent)}',
+    '/* 导航分类：PC / 移动端均可点击折叠 */',
+    '.nav-cat{display:flex;align-items:center;gap:6px;}',
+    '.nav-cat-h{display:inline-flex;align-items:center;gap:4px;padding:4px 8px;border:0;',
+    '  background:transparent;color:var(--tx-2);font-size:14px;font-weight:600;cursor:pointer;border-radius:8px;}',
+    '.nav-cat-h:hover{background:rgba(7,193,96,.1);color:var(--accent);}',
+    '.nav-cat-h span{font-size:10px;transition:transform .2s;}',
+    '.nav-cat:not(.open) .nav-cat-h span{transform:rotate(-90deg);}',
+    '.nav-cat-b{display:flex;gap:16px;}',
+    '.nav-cat:not(.open) .nav-cat-b{display:none;}',
     '.nav-user{font-size:13.5px;color:var(--tx-2);max-width:120px;overflow:hidden;',
     '  text-overflow:ellipsis;white-space:nowrap;flex-shrink:0;}',
     '.nav-login{padding:7px 18px;border:1px solid var(--accent);border-radius:20px;',
@@ -78222,6 +79567,14 @@ app.get('/gw', function (req, res) {
     '    order: 10;',
     '  }',
     '  .nav-menu.open { display: flex; }',
+    '  .nav-cat{display:block;width:100%;}',
+    '  .nav-cat-h{display:flex;align-items:center;justify-content:space-between;width:100%;',
+    '    padding:10px;border:0;background:transparent;color:var(--tx);font-size:14px;',
+    '    font-weight:700;cursor:pointer;border-radius:8px;}',
+    '  .nav-cat-b{display:none;flex-direction:column;gap:2px;padding-left:12px;}',
+    '  .nav-cat.open .nav-cat-b{display:flex;}',
+    '  .nav-cat-h span{transition:transform .2s;}',
+    '  .nav-cat.open .nav-cat-h span{transform:rotate(180deg);}',
     '  .nav-menu a { padding: 10px; border-radius: 8px; width: 100%; display: block; }',
     '  .nav-menu a:hover { background: rgba(7,193,96,.1); }',
     '  .nav-menu a.active::after { display: none; }',
@@ -78268,20 +79621,14 @@ app.get('/gw', function (req, res) {
     '      <span>局域网·聊天</span>',
     '    </a>',
     '    <nav class="nav-menu" id="gwNavMenu">',
-    '      <a href="#features" data-lk="nav_features">功能</a>',
-    '      <a href="#tech" data-lk="nav_tech">技术栈</a>',
-    '      <a href="#stats" data-lk="nav_stats">亮点</a>',
-    '      <a href="/log" data-lk="nav_log">版本日志</a>',
-    '      <a href="/gy" data-lk="nav_about">关于</a>',
-    '      <a href="/kf" data-lk="nav_feedback">反馈中心</a>',
-    '      <a href="/download" data-lk="nav_download">下载中心</a>',
-    '      <a href="/music">🎵 音乐库</a>',
-    '      <a href="/mbti" data-lk="nav_mbti">🧭 人格测评</a>',
-    '      <a href="/lite" data-lk="nav_lite" title="手表/小屏轻量版">⌚ 轻量版</a>',
-    '      <a href="/lite" data-lk="nav_lite" title="手表/小屏轻量版">⌚ 轻量版</a>',
-    (_gwIsAdmin
-      ? '      <a href="/jb" data-lk="nav_jb" style="color:#c62828;font-weight:600;">🚨 举报管理</a>'
-      : ''),
+    '      <div class="nav-cat"><button type="button" class="nav-cat-h" data-cat="intro">📖 介绍 <span>▾</span></button>',
+    '        <div class="nav-cat-b"><a href="#features" data-lk="nav_features">功能</a><a href="#tech" data-lk="nav_tech">技术栈</a><a href="#stats" data-lk="nav_stats">亮点</a><a href="/gy" data-lk="nav_about">关于</a></div></div>',
+    '      <div class="nav-cat"><button type="button" class="nav-cat-h" data-cat="tools">🧰 工具 <span>▾</span></button>',
+    '        <div class="nav-cat-b"><a href="/music">🎵 音乐库</a><a href="/mbti" data-lk="nav_mbti">🧭 人格测评</a><a href="/lite" data-lk="nav_lite">⌚ 轻量版</a><a href="/download" data-lk="nav_download">下载中心</a></div></div>',
+    '      <div class="nav-cat"><button type="button" class="nav-cat-h" data-cat="community">💬 社区 <span>▾</span></button>',
+    '        <div class="nav-cat-b"><a href="/log" data-lk="nav_log">版本日志</a><a href="/kf" data-lk="nav_feedback">反馈中心</a>',
+    (_gwIsAdmin ? '<a href="/jb" data-lk="nav_jb" style="color:#c62828;font-weight:600;">🚨 举报管理</a>' : ''),
+    '        </div></div>',
     '    </nav>',
     '    <button type="button" class="nav-btn gw-hamburger" id="gwMenuBtn" style="display:none; padding:6px; border:none; background:transparent; cursor:pointer;">',
     '      <svg viewBox="0 0 24 24" width="24" height="24" stroke="currentColor" stroke-width="2" fill="none"><path d="M3 12h18M3 6h18M3 18h18"></path></svg>',
@@ -78492,6 +79839,15 @@ app.get('/gw', function (req, res) {
     '  var gwMenuBtn = document.getElementById("gwMenuBtn");',
     '  var navMenu = document.getElementById("gwNavMenu");',
     '  if (gwMenuBtn && navMenu) {',
+    '    var catHeads = navMenu.querySelectorAll(".nav-cat-h");',
+    '    for (var _ci = 0; _ci < catHeads.length; _ci++) {',
+    '      /* ★ PC / 移动端导航分类默认折叠，点击展开 */',
+    '      catHeads[_ci].addEventListener("click", function(e) {',
+    '        e.stopPropagation();',
+    '        var cat = this.parentNode;',
+    '        if (cat) cat.classList.toggle("open");',
+    '      });',
+    '    }',
     '    gwMenuBtn.addEventListener("click", function(e) {',
     '      e.stopPropagation();',
     '      navMenu.classList.toggle("open");',
@@ -79747,6 +81103,9 @@ app.get('/gy', function (req, res) {
   parts.push('<meta charset="UTF-8">');
   parts.push('<meta name="viewport" content="width=device-width,initial-scale=1">');
   parts.push('<title>关于 · 局域网·聊天</title>');
+  parts.push('<div style="background:#07c160;color:#fff;text-align:center;padding:6px 12px;font-size:12px;">' +
+    '⭐ 开源项目：<a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:#fff;text-decoration:underline;">github.com/hjk1112/Lan-Chat</a>' +
+    '</div>');
   parts.push('<style>');
   parts.push([
     '*{box-sizing:border-box;margin:0;padding:0}',
@@ -79767,6 +81126,12 @@ app.get('/gy', function (req, res) {
     '.nav-menu a{transition:color .15s}',
     '.nav-menu a:hover{color:#07c160}',
     '.nav-menu a.active{color:#07c160;font-weight:600}',
+    '@media (max-width:768px){',
+    '  .nav-menu{display:none;position:absolute;top:56px;left:0;right:0;flex-direction:column;gap:0;background:#fff;padding:8px 16px;box-shadow:0 8px 20px rgba(0,0,0,.1);z-index:99;}',
+    '  .nav-menu.open{display:flex;}',
+    '  .nav-menu a{padding:10px 4px;border-bottom:1px solid #eee;}',
+    '  #gyMenuBtn{display:block!important;}',
+    '}',
     '.nav-cta{padding:8px 18px;background:#07c160;color:#fff;border-radius:22px;',
     '  font-size:13.5px;font-weight:600;transition:filter .15s}',
     '.nav-cta:hover{filter:brightness(1.06)}',
@@ -79868,7 +81233,7 @@ app.get('/gy', function (req, res) {
 
   parts.push('<header class="nav"><div class="nav-inner">');
   parts.push('<a class="logo" href="/gw"><div class="logo-icon">💬</div><span>局域网·聊天</span></a>');
-  parts.push('<nav class="nav-menu">');
+  parts.push('<nav class="nav-menu" id="gyNavMenu">');
   parts.push('<a href="/gw" data-lk="nav_home">首页</a>');
   parts.push('<a href="/gw#features" data-lk="nav_features">功能</a>');
   parts.push('<a href="/log" data-lk="nav_log">版本日志</a>');
@@ -79877,6 +81242,7 @@ app.get('/gy', function (req, res) {
   parts.push('<a href="/kf" data-lk="nav_feedback">反馈中心</a>');
   parts.push('<a href="/mbti" data-lk="nav_mbti">🧭 人格测评</a>');
   parts.push('</nav>');
+  parts.push('<button type="button" id="gyMenuBtn" aria-label="菜单" style="display:none;margin-left:auto;padding:6px;border:0;background:transparent;cursor:pointer;font-size:22px;">☰</button>');
   parts.push('<div class="nav-lang" style="position:relative">');
   parts.push('<button class="nav-lang-btn" id="langBtn" type="button" style="padding:6px 12px;border:1px solid #d5d5d5;border-radius:16px;background:#fff;color:#444;font-size:13px;cursor:pointer;font-family:inherit">🌐 <span data-lk="lang_label">语言</span></button>');
   parts.push('<div class="nav-lang-menu" id="langMenu" style="position:absolute;top:calc(100% + 6px);right:0;background:#fff;border:1px solid #eaeaea;border-radius:12px;padding:6px;min-width:140px;box-shadow:0 12px 32px rgba(0,0,0,.12);display:none;z-index:200">');
@@ -80087,6 +81453,7 @@ app.get('/gy', function (req, res) {
     '})();'
   ].join('\n'));
   parts.push(PUBLIC_UI_GUARD_JS);
+  parts.push('(function(){var b=document.getElementById("gyMenuBtn"),m=document.getElementById("gyNavMenu");if(b&&m){b.addEventListener("click",function(e){e.stopPropagation();m.classList.toggle("open")});m.addEventListener("click",function(e){if(e.target.tagName==="A")m.classList.remove("open")});document.addEventListener("click",function(e){if(!m.contains(e.target)&&!b.contains(e.target))m.classList.remove("open")});}})();');
   parts.push('<\/script>');
   parts.push('</body></html>');
 
@@ -80265,7 +81632,7 @@ app.get('/download', function (req, res) {
     '<head>',
     '<meta charset="UTF-8">',
     '<meta name="viewport" content="width=device-width,initial-scale=1">',
-    '<title>下载中心 · 局域网·聊天</title>',
+    '<title>下载中心 · 局域网·聊天</title><div style="background:#07c160;color:#fff;text-align:center;padding:6px 12px;font-size:12px;">⭐ 开源项目：<a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:#fff;text-decoration:underline;">github.com/hjk1112/Lan-Chat</a></div>',
     '<style>',
     '*{box-sizing:border-box;margin:0;padding:0}',
     'html{overflow-x:hidden;}',
@@ -80823,7 +82190,7 @@ app.post('/download/login', function (req, res) {
       redirectErr('bad');
       return;
     }
-    if (userRec.id === 'wx_team' || userRec.id === 'wx_pay' ||
+    if (userRec.id === 'sys_team' || userRec.id === 'sys_pay' ||
       userRec.id === 'SYSTEM' || userRec.isSystem) {
       redirectErr('sys');
       return;
@@ -84049,6 +85416,9 @@ app.get('/jb', function (req, res) {
     '      \'</div>\'+',
     '      \'<div class="item-actions">\'+',
     '        (r.status==="pending"?\'<button class="btn btn-ok" data-act="ok" data-id="\'+esc(r.id)+\'">标记已处理</button>\':\'\')+',
+    '        \'<button class="btn btn-warn" data-act="punish" data-punish="warn" data-id="\'+esc(r.id)+\'">⚠️ 警告</button>\'+',
+    '        \'<button class="btn btn-warn" data-act="punish" data-punish="mute" data-id="\'+esc(r.id)+\'">🔇 禁言</button>\'+',
+    '        \'<button class="btn btn-del" data-act="punish" data-punish="ban" data-id="\'+esc(r.id)+\'">🚫 封禁</button>\'+',
     '        \'<button class="btn btn-del" data-act="del" data-id="\'+esc(r.id)+\'">删除</button>\'+',
     '      \'</div>\'+',
     '    \'</div>\';',
@@ -84072,6 +85442,14 @@ app.get('/jb', function (req, res) {
     '    fetch("/jb/api/delete",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id})}).then(function(r){return r.json();}).then(function(d){',
     '      if(d&&d.ok){toast("✅ 已删除");JB_DATA=JB_DATA.filter(function(x){return x.id!==id;});render();}',
     '      else{toast((d&&d.error)||"删除失败",true);}',
+    '    }).catch(function(){toast("网络错误",true);});',
+    '  } else if(act==="punish"){',
+    '    var action=btn.getAttribute("data-punish")||"warn";',
+    '    var label={warn:"警告提醒",mute:"禁言",ban:"封禁"}[action]||"警告";',
+    '    if(!confirm("批准处罚（"+label+"）？将向被处罚者与举报人下发通知。"))return;',
+    '    fetch("/jb/api/punish",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,action:action})}).then(function(r){return r.json();}).then(function(d){',
+    '      if(d&&d.ok){toast("✅ 已批准处罚：" + label);render();}',
+    '      else{toast((d&&d.error)||"处罚失败",true);}',
     '    }).catch(function(){toast("网络错误",true);});',
     '  } else if(act==="ok"){',
     '    fetch("/jb/api/status",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,status:"handled"})}).then(function(r){return r.json();}).then(function(d){',
@@ -84147,7 +85525,185 @@ app.post('/jb/api/status', function (req, res) {
   });
 });
 
+/* ★ 举报管理：批准处罚（管理员），并向被处罚者与举报人下发安全中心风格通知 */
+app.post('/jb/api/punish', function (req, res) {
+  var sess = gwGetSession(req);
+  if (!sess) { res.status(401).json({ ok:false, error:'未登录' }); return; }
+  var admin = persistentUsers[sess.userName] || {};
+  if (!admin.isAdmin) { res.status(403).json({ ok:false, error:'需要管理员权限' }); return; }
+  gwReadBody(req, function (err, body) {
+    if (err || !body) { res.json({ ok:false, error:'参数错误' }); return; }
+    var id = String(body.id || ''), action = String(body.action || 'warn');
+    var note = String(body.note || '').trim().slice(0, 200);
+    var r = null;
+    for (var i = 0; i < reportsList.length; i++) if (reportsList[i].id === id) { r = reportsList[i]; break; }
+    if (!r) { res.json({ ok:false, error:'举报不存在' }); return; }
+    var targetUser = getUserById(r.targetId || '');
+    var targetName = r.targetName || (targetUser && targetUser.name) || '被举报用户';
+    var msg = '';
+    if (action === 'mute') {
+      msg = '你的账号因不文明用语被举报，已限制发言功能（禁言）。请规范使用账号，文明发言。';
+      if (targetUser) { targetUser.muted = true; persistUsers && saveUsers(); }
+    } else if (action === 'ban') {
+      msg = '你的账号因违规被举报，已被封禁。请规范使用账号，文明发言。';
+      if (targetUser) { targetUser.banned = true; saveUsers(); }
+    } else {
+      msg = '你的账号因不文明用语已被他人举报。请规范使用账号，文明发言，切勿使用侮辱、谩骂、粗俗类用语。否则平台有权进行限制相应功能、禁用账号等处罚，感谢你的理解。';
+    }
+    r.status = 'handled'; r.handledAt = Date.now(); r.handledBy = sess.userName;
+    r.punishment = action; r.punishNote = note;
+    saveReports();
+    /* 给被处罚者发安全中心卡片消息 */
+    if (targetUser) {
+      var card = {
+        id: 'safe_' + Date.now().toString(36),
+        type: 'safety',
+        safetyKind: action === 'warn' ? 'warn' : 'punish',
+        title: action === 'warn' ? '文明交友温馨提醒' : '违规处罚通知',
+        subtitle: '安全中心',
+        body: msg,
+        time: Date.now()
+      };
+      emitToUser(targetUser.id, 'safety-notice', card);
+      /* 同时写一条文本系统消息到与举报人的私聊（若存在）以便留痕 */
+      try {
+        var _k = getHistoryKey('private', targetUser.id, 'SYSTEM');
+        saveMessage('private', _k, {
+          msgId: generateId(), from: 'SYSTEM', fromName: '系统', to: targetUser.id,
+          content: msg, time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          type: 'text', isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
+        });
+      } catch (e) {}
+    }
+    /* 给举报人发「举报结果通知」卡片 */
+    if (r.reporterId) {
+      emitToUser(r.reporterId, 'safety-notice', {
+        id: 'safe_rep_' + Date.now().toString(36),
+        type: 'safety',
+        safetyKind: 'result',
+        title: '举报结果通知',
+        subtitle: '安全中心',
+        body: '举报对象：' + targetName + '\n审核结果：已确认有违规行为\n处理方式：已处置' + (note ? ('（' + note + '）') : ''),
+        reportId: r.id,
+        time: Date.now()
+      });
+    }
+    io.emit('jb-updated', { id: r.id, status: r.status, punishment: action });
+    res.json({ ok:true, item:{ id:r.id, status:r.status, punishment:action } });
+  });
+});
+
 /* ★ 大历史 HTTP 接口：socket 大包经隧道会随机被掐（transport error），普通 HTTPS 稳定 */
+/* ★ 稳定 HTTPS 单会话历史兜底：socket 分片在隧道下丢包时由客户端调用 */
+/* ===== ★ API 登录验证：防止未登录直接连接 API ===== */
+function apiAuth(req) {
+  try {
+    var ck = String(req.headers && req.headers.cookie || '');
+    var sm = /(?:^|;\s*)gw_session=([^;]+)/.exec(ck);
+    if (sm) {
+      var tk = decodeURIComponent(sm[1]);
+      if (typeof gwSessions === 'object' && gwSessions[tk]) {
+        var _s = gwSessions[tk];
+        var _u = _s.userName || _s.name || _s.userId;
+        if (persistentUsers[_u]) return { id: persistentUsers[_u].id, name: _u };
+      }
+    }
+    var uid = String((req.headers && req.headers['x-user-id']) || '');
+    var dtk = String((req.headers && req.headers['x-auth-token']) || '');
+    if (uid && dtk) {
+      for (var _n in persistentUsers) {
+        if (!persistentUsers.hasOwnProperty(_n)) continue;
+        var _r = persistentUsers[_n];
+        if (!_r || String(_r.id) !== uid) continue;
+        var toks = _r.deviceTokens || [];
+        for (var i = 0; i < toks.length; i++) {
+          var _tt = toks[i] && (toks[i].token || toks[i]);
+          if (_tt && String(_tt) === dtk) return { id: String(_r.id), name: _n };
+        }
+      }
+    }
+  } catch (e) {}
+  return null;
+}
+function apiRequireAuth(req, res) {
+  var a = apiAuth(req);
+  if (!a) { res.status(401).json({ ok:false, error:'未登录或凭证无效', needLogin:true }); return null; }
+  return a;
+}
+
+/* ★ 按需名片数据 API（只读模式可用，减少主界面初始传输） */
+app.get('/api/profile', function (req, res) {
+  if (!apiRequireAuth(req, res)) return;
+  try {
+    var uid = String(req.query.userId || '');
+    var rec = null;
+    for (var _n in persistentUsers) {
+      if (!persistentUsers.hasOwnProperty(_n)) continue;
+      var _r = persistentUsers[_n];
+      if (_r && String(_r.id) === uid) { rec = _r; break; }
+    }
+    if (!rec) { res.status(404).json({ ok:false, error:'用户不存在' }); return; }
+    res.json({ ok:true, profile:{
+      id: rec.id, name: rec.name, level: rec.level || 0, vip: !!rec.vip,
+      isAdmin: !!rec.isAdmin, verified: rec.verified || '', presence: rec.presence || 'online',
+      exp: rec.exp || 0, lastSignin: rec.lastSignin || '', createdAt: rec.createdAt || 0,
+      profile: (typeof persistentProfiles !== "undefined" && persistentProfiles && (persistentProfiles[rec.name] || persistentProfiles[rec.id])) || rec.profile || {}
+    }});
+  } catch (e) { res.status(500).json({ ok:false, error:e.message }); }
+});
+
+app.get('/api/user/list', function (req, res) {
+  if (!apiRequireAuth(req, res)) return;
+  try {
+    var list = [];
+    for (var _n in persistentUsers) {
+      if (!persistentUsers.hasOwnProperty(_n)) continue;
+      var _r = persistentUsers[_n];
+      if (!_r) continue;
+      var _on = !!(userMap && userMap.get(_n) && userMap.get(_n).online);
+      list.push({ id:_r.id, name:_r.name, online:_on, level:_r.level||0, vip:!!_r.vip,
+        isAdmin:!!_r.isAdmin, verified:_r.verified||'', presence:_r.presence||'online',
+        isSystem:!!isSystemUserId(_r.id) });
+    }
+    res.json({ ok:true, users:list });
+  } catch (e) { res.status(500).json({ok:false,error:e.message}); }
+});
+app.get('/api/groups', function (req, res) {
+  var me = apiRequireAuth(req, res);
+  if (!me) return;
+  try {
+    var out = [];
+    groupMap.forEach(function(g){
+      if (g.members.has(me.id) || g.owner === me.id) {
+        out.push({ id:g.id, name:g.name, owner:g.owner, members:Array.from(g.members),
+          announcement:g.announcement||'', announcements:g.announcements||[],
+          perms:g.perms||{}, muted:g.muted||{}, allMuted:!!g.allMuted,
+          isGlobalChat:!!g.isGlobalChat, files:g.files||[], disbanded:!!g.disbanded });
+      }
+    });
+    res.json({ ok:true, groups:out });
+  } catch (e) { res.status(500).json({ok:false,error:e.message}); }
+});
+
+app.get('/api/history/session', function (req, res) {
+  var _me = apiRequireAuth(req, res);
+  if (!_me) return;
+  try {
+    var _uid = _me.id;
+    var _tid = String(req.query.targetId || ''), _type = (req.query.type === 'group') ? 'group' : 'private';
+    if (!_tid) { res.status(400).json({ ok:false, error:'缺少 targetId' }); return; }
+    var key = (_type === 'group') ? getHistoryKey('group', _tid) : getHistoryKey('private', _uid, _tid);
+    var _arr = messageHistory[key] || [];
+    if (!_arr.length) {
+      _archiveReadBefore(key, null, HISTORY_PAGE_SIZE, function (arc) { _arr = arc || []; _send(); });
+    } else _send();
+    function _send() {
+      var _msgs = _stripFileDataArr(_arr.slice(-HISTORY_PAGE_SIZE));
+      res.json({ ok:true, targetId:_tid, type:_type, messages:_msgs, hasMore:_arr.length > HISTORY_PAGE_SIZE });
+    }
+  } catch (e) { res.status(500).json({ ok:false, error:e.message }); }
+});
+
 app.get('/api/history-bulk', function (req, res) {
   try {
     var _tk = String(req.query.tk || '');
@@ -84541,8 +86097,8 @@ app.get('/manifest.json', function (req, res) {
 });
 
 
-/* ===== /yingyong：引用 / 借鉴的开源软件清单 ===== */
-app.get('/yingyong', function (req, res) {
+/* ===== /yinyong：引用 / 借鉴的开源软件清单 ===== */
+app.get('/yinyong', function (req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
   var _yv = (typeof CHANGELOG_DATA !== 'undefined' && CHANGELOG_DATA[0] && CHANGELOG_DATA[0].v)
@@ -84698,6 +86254,7 @@ app.get('/yingyong', function (req, res) {
     '</div></header>',
     '<section class="hero"><h1>🧩 开源软件与引用</h1>',
     '  <p class="sub">「局域网·聊天」站在众多优秀开源项目的肩膀上。本页面列出服务端运行时、依赖库、前端技术与内置模块，并说明各自许可证与用途。感谢所有开源作者与社区的贡献。</p>',
+    '  <p class="sub">本项目开源地址：<a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:#07c160;">https://github.com/hjk1112/Lan-Chat/</a></p>',
     '  <div class="meta">版本 v' + _yv + ' · 最后更新 ' + new Date().toISOString().slice(0, 10) + '</div>',
     '</section>',
     '<div class="wrap">',
@@ -85476,7 +87033,6 @@ app.get('/mbti', function (req, res) {
   res.end(_mbtiHtml());
 });
 
-/* 已删除 13 个与 Socket.IO 重复的 REST 路由（客户端从未调用） */
 
 app.get('/music', function (req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
@@ -86346,6 +87902,35 @@ function _calcDataDirSize() {
   return { bytes: total, files: files };
 }
 
+/* ★ 消息总数看磁盘（含归档），而非内存裁剪后的条数 */
+var _diskMsgCache = { count: -1, ts: 0 };
+function countDiskMessages() {
+  try {
+    if (_diskMsgCache.count >= 0 && Date.now() - _diskMsgCache.ts < 5 * 60 * 1000) return _diskMsgCache.count;
+    var total = 0;
+    var _countObj = function (obj) {
+      if (!obj || typeof obj !== 'object') return;
+      for (var k in obj) {
+        if (!obj.hasOwnProperty(k)) continue;
+        var arr = obj[k];
+        if (Array.isArray(arr)) total += arr.length;
+      }
+    };
+    try { _countObj(loadJSON(F_HISTORY, {})); } catch (e) {}
+    try {
+      var arcDir = path.join(DATA_DIR, 'history_archive');
+      if (fs.existsSync(arcDir)) {
+        var files = fs.readdirSync(arcDir);
+        for (var i = 0; i < files.length; i++) {
+          if (!/\.json(\.br)?$/.test(files[i])) continue;
+          try { _countObj(loadJSON(path.join(arcDir, files[i].replace(/\.br$/, '')), {})); } catch (e2) {}
+        }
+      }
+    } catch (e3) {}
+    _diskMsgCache = { count: total, ts: Date.now() };
+    return total;
+  } catch (e) { return 0; }
+}
 function buildStatsPayload() {
   var now = Date.now();
   var todayStart = new Date();
@@ -86364,7 +87949,7 @@ function buildStatsPayload() {
     var arr = messageHistory[k];
     if (!Array.isArray(arr) || !arr.length) continue;
     totalSessions++;
-    totalMsgs += arr.length;
+    totalMsgs += arr.length; /* 内存会话数，仅用于会话统计 */
     for (var i = arr.length - 1; i >= 0; i--) {
       var m = arr[i];
       if (!m || !m.ts) break;
@@ -86440,6 +88025,7 @@ function buildStatsPayload() {
   var storage = _calcDataDirSize();
   var mem = process.memoryUsage();
 
+  totalMsgs = countDiskMessages(); /* ★ 消息总数按磁盘（含归档）真实条数 */
   return {
     generatedAt: now,
     users: {
@@ -86506,7 +88092,6 @@ app.get('/api/stats', attackGuardMiddleware, function (req, res) {
   }
 });
 
-/* 已删除重复路由：保留带 cf-ipcountry 的第二份 /api/ip-location */
 
 app.get('/api/ip-location', attackGuardMiddleware, function (req, res) {
   var ip = String((req.query && req.query.ip) || _getRealIp(req));
@@ -86551,7 +88136,6 @@ app.get('/api/ip-status', attackGuardMiddleware, function (req, res) {
   }
 });
 
-/* 已删除 B 站爬取残留（_WBI_CACHE / _wbiMixinKey / _wbiSign / _getWbiKeys / _biliGet，无任何调用点） */
 
 /* ===== /api 专用错误处理：任何未捕获错误都返回 JSON，绝不吐 HTML ===== */
 app.use('/api', function (err, req, res, next) {
@@ -86673,6 +88257,100 @@ app.get('/api/ai-api-config', function (req, res) {
 });
 
 /* ★ v0.43.0：公告 API —— 读取公开；发布/关闭需管理员登录 */
+/* ★ 整体聊天记录导出/导入（管理员）：导出全部内存+归档会话；导入合并到 messageHistory */
+app.get('/api/history/export-all', function (req, res) {
+  try {
+    var _me = null;
+    try { var _sid = socketIdByUser && socketIdByUser(req); } catch (e) {}
+    /* 通过 gw_session 或请求头 x-user-id 识别当前用户 */
+    var _sess = gwGetSession(req);
+    var _uid = '';
+    if (_sess && _sess.userId) _uid = String(_sess.userId);
+    else try { _uid = String(req.headers['x-user-id'] || ''); } catch (e) {}
+    if (_uid) { for (var _n in persistentUsers) { if (persistentUsers[_n] && String(persistentUsers[_n].id) === _uid) { _me = persistentUsers[_n]; break; } } }
+    var out = {};
+    for (var k in messageHistory) {
+      if (!Object.prototype.hasOwnProperty.call(messageHistory, k)) continue;
+      /* 管理员导出全部；普通用户只导出与自己相关的会话 */
+      var _visible = !_me || _me.isAdmin === true;
+      if (!_visible) {
+        if (k.indexOf('private_') === 0) {
+          var _parts = k.split('_');
+          _visible = (_parts[1] === _uid || _parts[2] === _uid);
+        } else if (k.indexOf('group_') === 0) {
+          var _gid = k.slice(6);
+          var _g = getGroupById(_gid);
+          _visible = !!(_g && _g.members && _g.members.has(_uid));
+        }
+      }
+      if (!_visible) continue;
+      out[k] = messageHistory[k];
+    }
+    res.setHeader('Content-Type', 'application/json; charset=utf-8');
+    res.setHeader('Content-Disposition', 'attachment; filename="lanchat-history-export.json"');
+    res.end(JSON.stringify({ exportedAt: Date.now(), version: 1, sessions: out }));
+  } catch (e) { res.status(500).json({ ok:false, error:e.message }); }
+});
+app.post('/api/history/import-all', attackGuardMiddleware, express.json({ limit: '200mb' }), function (req, res) {
+  try {
+    var b = req.body || {};
+    var sessions = b.sessions;
+    if (!sessions || typeof sessions !== 'object' || Array.isArray(sessions)) {
+      res.status(400).json({ ok:false, error:'无效的记录格式' }); return;
+    }
+    var added = 0, keys = 0;
+    for (var k in sessions) {
+      if (!Object.prototype.hasOwnProperty.call(sessions, k)) continue;
+      var arr = sessions[k];
+      if (!Array.isArray(arr)) continue;
+      keys++;
+      if (!messageHistory[k]) messageHistory[k] = [];
+      var idx = _historyIndex.get(messageHistory[k]);
+      if (!idx) { idx = new Set(); for (var h=0; h<messageHistory[k].length; h++) { var mm=messageHistory[k][h]; if (mm && mm.msgId) idx.add(mm.msgId); } _historyIndex.set(messageHistory[k], idx); }
+      for (var i=0;i<arr.length;i++) {
+        var m = arr[i];
+        if (!m || !m.msgId || idx.has(m.msgId)) continue;
+        messageHistory[k].push(m); idx.add(m.msgId); added++;
+      }
+    }
+    if (added) { saveHistoryNow(); dshIndexHistory(); }
+    res.json({ ok:true, sessions:keys, added:added });
+  } catch (e) { res.status(500).json({ ok:false, error:e.message }); }
+});
+
+/* ★ 地址搜索 → 坐标：优先百度 suggest（国内可达），失败回退 Nominatim */
+app.get('/api/geocode', function (req, res) {
+  var q = String((req.query && req.query.q) || '').trim().slice(0, 100);
+  if (!q) { res.json({ ok:false, error:'请输入地点名' }); return; }
+  var bu = 'https://map.baidu.com/su?wd=' + encodeURIComponent(q) + '&cid=0&type=0';
+  fetch(bu, { headers: { 'User-Agent': 'Mozilla/5.0' } })
+    .then(function(r){ return r.json(); })
+    .then(function(d){
+      var ss = (d && Array.isArray(d.s)) ? d.s : [];
+      var out = ss.slice(0,5).map(function(x){
+        var parts = String(x).split(String.fromCharCode(36));
+        var nm = parts[parts.length-3] || parts[0] || q;
+        return { lat:0, lng:0, name: nm + (parts[0] ? ' · ' + parts[0] : '') };
+      });
+      if (out.length) { res.json({ ok:true, results:out, noCoord:true }); return; }
+      throw new Error('no result');
+    })
+    .catch(function(){
+      var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=5&q=' + encodeURIComponent(q);
+      var ctrl = new AbortController();
+      var to = setTimeout(function(){ try{ctrl.abort()}catch(e){} }, 6000);
+      fetch(url, { headers: { 'User-Agent': 'LAN-Chat/1.0 (geocode)' }, signal: ctrl.signal })
+        .then(function(r){ clearTimeout(to); return r.json(); })
+        .then(function(arr){
+          var out = (Array.isArray(arr)?arr:[]).map(function(x){
+            return { lat:Number(x.lat)||0, lng:Number(x.lon)||0, name:String(x.display_name||'').slice(0,160) };
+          }).filter(function(x){ return x.lat && x.lng; });
+          res.json({ ok:true, results:out });
+        })
+        .catch(function(e){ clearTimeout(to); res.json({ ok:false, error:'搜索失败：'+String(e&&e.message||e).slice(0,80) }); });
+    });
+});
+
 app.get('/api/notice/can-edit', function (req, res) {
   res.json({ ok: true, canEdit: dshIsAdminReq(req) });
 });
@@ -87974,7 +89652,8 @@ io.on('connection', function (socket) {
           } else if (ev === 'group-list' && Array.isArray(arguments[1])) {
             arguments[1] = arguments[1].map(function (g) {
               var mi = {}; if (g.memberInfo) Object.keys(g.memberInfo).forEach(function (k) { var m = g.memberInfo[k]; mi[k] = { name: m.name, online: !!m.online }; });
-              return { id: g.id, name: g.name, owner: g.owner, members: g.members || [], memberInfo: mi };
+              return { id: g.id, name: g.name, owner: g.owner, members: g.members || [], memberInfo: mi,
+                perms: g.perms || {}, announcement: g.announcement || '', announcements: g.announcements || [] };
             });
           }
         }
@@ -88054,8 +89733,37 @@ io.on('connection', function (socket) {
     'protect-devtools-open': 1,
     'request-feedback-token': 1,
 
+    'selectContact-error': 1,
     'readonly-blocked': 1,
     'readonly-mode-changed': 1,
+    /* ★ 只读模式下仍需可用的查询类事件（好友/邀请/全站群/缓存） */
+    'friend-list-get': 1,
+    'friend-snapshot': 1,
+    'friend-added': 1,
+    'friend-request-received': 1,
+    'group-invites-get': 1,
+    'group-invites-list': 1,
+    'group-invite-received': 1,
+    'group-perms-updated': 1,
+    'group-announce-updated': 1,
+    'group-owner-notice': 1,
+    'group-joined': 1,
+    'group-left': 1,
+    'safety-notice': 1,
+    'jb-updated': 1,
+    'sync-all-get': 1,
+    'sync-all-data': 1,
+    /* ★ 补全正常只读/查询类请求 */
+    'get-user-list': 1,'get-group-members': 1,'group-get': 1,'group-info-get': 1,
+    'group-files-get': 1,'group-albums-get': 1,'group-votes-get': 1,'group-announcements-get': 1,
+    'group-apply-log-get': 1,'group-activity-get': 1,'friend-info-get': 1,'user-info-get': 1,
+    'profile-get': 1,'moment-get': 1,'moments-get': 1,'music-list': 1,'devices-get': 1,
+    'wallet-get': 1,'redpacket-info': 1,'get-blocks': 1,'contact-tags-get': 1,'remarks-get': 1,
+    'scheduled-list': 1,'auto-reply-list': 1,'keyword-rules-get': 1,'shortcuts-get': 1,
+    'time-theme-get': 1,'net-ping': 1,'get-my-history': 1,'get-groups': 1,'history-sync-start': 1,
+    'big-done': 1,'big-get': 1,'history-bulk': 1,'get-history': 1,'history-load-more': 1,
+    'readonly-get': 1,'feedback-list': 1,'notice-get': 1,'announcement-get': 1,
+    'call-config-get': 1,'check-update': 1,'server-time': 1,
 
     'disconnect-once': 1
   };
@@ -88916,7 +90624,7 @@ io.on('connection', function (socket) {
     try { riskCheckIp(_agIp, id); } catch (eRI) { }
 
       (function pushSystemUsers() {
-        var teamId = 'wx_team';
+        var teamId = 'sys_team';
 
         var welcomeKey = getHistoryKey('private', id, teamId);
         var _ver = '?.?.?';
@@ -88971,7 +90679,7 @@ io.on('connection', function (socket) {
           } catch (eTrim) { }
         })();
 
-        var payId = 'wx_pay';
+        var payId = 'sys_pay';
         var payKey = getHistoryKey('private', id, payId);
         var payMsg = {
           from: payId,
@@ -89052,11 +90760,14 @@ io.on('connection', function (socket) {
         createdAt: persistentUsers[name] ? (persistentUsers[name].createdAt || 0) : 0,
         lastActive: persistentUsers[name] ? (persistentUsers[name].lastActive || 0) : 0
       });
+      /* ★ 新登录用户自动加入「全站共同聊天」 */
+      try {
+        var _gg = groupMap.get('global_chat');
+        if (_gg && id) { _gg.members.add(id); }
+      } catch (e) {}
       broadcastUserList();
       broadcastGroupList(id);
 
-      /* 已删除重复的 history-bulk 发送（上方 200ms 那一次已携带完整历史）。
-         原代码此处引用了未定义的 user 变量，导致 ReferenceError。 */
 
     } catch (_loginErr) {
       console.error('');
@@ -89555,6 +91266,9 @@ io.on('connection', function (socket) {
     }, 1000);
   }
 
+  socket.on('selectContact-error', function (data) {
+    try { console.error('🚨 [客户端会话打开异常]', data && data.detail, data && data.stack); } catch (e) {}
+  });
   socket.on('ui-guard-violation', function (data, callback) {
     try {
       if (typeof callback === 'function') {
@@ -89739,7 +91453,6 @@ io.on('connection', function (socket) {
     }
   });
 
-/* 已删除：客户端从不 emit('check-admin-dev')，逻辑并入 verify-admin-dev */
 
   socket.on('request-feedback-token', function (ack) {
     var user = getUserBySocketId(socket.id);
@@ -89897,34 +91610,33 @@ io.on('connection', function (socket) {
     if (!secQ) { socket.emit('register-error', '请设置密保问题'); return; }
     if (!secA) { socket.emit('register-error', '请设置密保答案'); return; }
 
-    var id = generateId();
-    var hasAdmin = false;
-    for (var k in persistentUsers) {
-      if (persistentUsers[k] && persistentUsers[k].isAdmin) { hasAdmin = true; break; }
-    }
-    var isAdmin = !hasAdmin;
-    var level = isAdmin ? MAX_LEVEL : (Math.floor(Math.random() * 10) + 1);
-    var userExp = expForLevel(level);
-
-    persistentUsers[name] = {
-      id: id, name: name, level: level, vip: !!isAdmin,
-      isAdmin: isAdmin, muted: false, verified: '',
-      presence: 'online', exp: userExp, lastSignin: '',
-      createdAt: Date.now(),
-      lastActive: Date.now(),
-      passwordHash: password,
-      securityQuestion: secQ.slice(0, 60),
-      securityAnswerHash: hashSecret(secA.toLowerCase()),
-      deviceTokens: []
-    };
-    saveUsers();
-    delete pendingRegistrations[name];
-
-    console.log('✅ 新用户注册成功: ' + name + ' (ID: ' + id + ')' +
-      (isAdmin ? ' [首位用户·管理员]' : '') +
-      (password ? ' [已设密码]' : ' [无密码]'));
-    socket.emit('register-success', { name: name, hasPassword: !!password });
-    log('REGISTER_SUCCESS', { name: name, id: id, isAdmin: isAdmin });
+    allocateUid(function (id) {
+      var hasAdmin = false;
+      for (var k in persistentUsers) {
+        if (persistentUsers[k] && persistentUsers[k].isAdmin) { hasAdmin = true; break; }
+      }
+      var isAdmin = !hasAdmin;
+      var level = isAdmin ? MAX_LEVEL : (Math.floor(Math.random() * 10) + 1);
+      var userExp = expForLevel(level);
+      persistentUsers[name] = {
+        id: id, name: name, level: level, vip: !!isAdmin,
+        isAdmin: isAdmin, muted: false, verified: '',
+        presence: 'online', exp: userExp, lastSignin: '',
+        createdAt: Date.now(), lastActive: Date.now(),
+        passwordHash: password,
+        securityQuestion: secQ.slice(0, 60),
+        securityAnswerHash: hashSecret(secA.toLowerCase()),
+        deviceTokens: []
+      };
+      saveUsers();
+      delete pendingRegistrations[name];
+      console.log('✅ 新用户注册成功: ' + name + ' (ID: ' + id + ')' +
+        (isAdmin ? ' [首位用户·管理员]' : '') + ' [已设密码]');
+      try { socket.emit('register-success', { name: name, hasPassword: !!password }); } catch (e) {}
+      log('REGISTER_SUCCESS', { name: name, id: id, isAdmin: isAdmin });
+      broadcastUserList();
+      try { var _gg = groupMap.get('global_chat'); if (_gg) { _gg.members.add(id); saveGroups(); } } catch (e) {}
+    });
   });
 
   socket.on('forgot-request', function (data) {
@@ -89965,7 +91677,9 @@ io.on('connection', function (socket) {
     if (!rec || !rec.securityQuestion) {
       socket.emit('forgot-error', '账号异常，无法找回'); return;
     }
-    if (hashSecret(answer.toLowerCase()) !== rec.securityAnswerHash) {
+    /* ★ 修复：hashSecret 每次生成随机盐，绝不能直接比较；用统一校验入口 */
+    var _ansV = verifySecretAny(answer.toLowerCase(), rec.securityAnswerHash);
+    if (!_ansV.ok) {
       socket.emit('forgot-error', '密保答案错误');
       log('FORGOT_FAIL', { name: name });
       return;
@@ -90947,6 +92661,7 @@ socket.on('admin-stats-get', function (d) {
 socket.on('group-set-perms', function (data) {
   var uid = socket.data && socket.data.userId;
   if (!uid || !data || !data.groupId) return;
+  if (String(data.groupId) === 'global_chat') { socket.emit('group-error', '「全站共同聊天」不可修改权限'); return; }
   var g = getGroupById(String(data.groupId));
   if (!g) return;
   var me = getUserById(uid);
@@ -91035,6 +92750,17 @@ socket.on('private-message', function (data) {
       return;
     }
 
+    /* ★ 好友体系：非好友不能发私聊（旧版已有消息者、系统用户自动放行） */
+    var _toUserForFriend = getUserById(data.to);
+    if (_toUserForFriend && !isFriend(fromUser.id, _toUserForFriend.id)) {
+      socket.emit('message-rejected', {
+        msgId: data.msgId, from: fromUser.id, to: data.to,
+        reason: 'not-friend', detail: '请先添加对方为好友',
+        time: new Date().toLocaleString('zh-CN', { hour12: false })
+      });
+      return;
+    }
+
     /* ★ 账号功能限制：根据消息类型映射到具体限制项 */
     var _restrictAction = 'message';
     if (data.type === 'file' || data.type === 'image') _restrictAction = 'file';
@@ -91084,7 +92810,7 @@ socket.on('private-message', function (data) {
       });
       return;
     }
-    if (data.to === 'wx_team' || data.to === 'wx_pay' || data.to === 'SYSTEM') {
+    if (data.to === 'sys_team' || data.to === 'sys_pay' || data.to === 'SYSTEM') {
       socket.emit('message-rejected', {
         msgId: data.msgId,
         from: fromUser.id,
@@ -91289,14 +93015,11 @@ socket.on('private-message', function (data) {
     var toUser = getUserById(data.to);
     if (!toUser) return;
 
-    /* 1. 通知发送方（A 发消息给 B，B 读了 → 通知 A） */
     if (toUser.online) {
       emitToUser(toUser.id, 'private-read', {
         from: fromUser.id, msgIds: data.msgIds || []
       });
     }
-    /* 同步给"同一账号的其它设备"，让它们也清未读
-       （B 的手机读了 → B 的电脑也收到 → 清红点） */
     try {
       var _peers = [fromUser.id, toUser.id];
       io.sockets.sockets.forEach(function (sk) {
@@ -91498,6 +93221,10 @@ socket.on('private-message', function (data) {
     }
   });
 
+  /* ★ 客户端刷新后首点补拉用户列表 */
+  socket.on('get-user-list', function () {
+    try { broadcastUserList(); } catch (e) {}
+  });
   socket.on('get-groups', function () {
     var user = getUserBySocketId(socket.id);
     if (user) broadcastGroupList(user.id);
@@ -91590,7 +93317,132 @@ socket.on('private-message', function (data) {
     log('JOIN_GROUP', { userId: targetUser.id, groupId: group.id });
   });
 
-  socket.on('accept-group-invite', function (data) {
+    /* ===== ★ 好友体系事件 ===== */
+  socket.on('friend-list-get', function (data, cb) {
+    var me = getUserBySocketId(socket.id);
+    if (!me) { if (typeof cb === 'function') cb({ ok:false, snapshot:friendSnapshot('') }); return; }
+    var snap = friendSnapshot(me.id);
+    snap.enabled = friendsEnabled();
+    if (typeof cb === 'function') cb({ ok:true, snapshot:snap });
+    socket.emit('friend-snapshot', snap);
+  });
+  socket.on('friend-request', function (data, cb) {
+    /* ★ 只读模式或好友体系关闭时禁止好友写操作 */
+    if (config.readOnly || config.readonlyMode === true || !friendsEnabled()) {
+      socket.emit('readonly-blocked', { event: 'friend-write', reason: '只读模式或好友体系已关闭' });
+      if (typeof cb === 'function') cb({ ok:false, disabled:true, readonly:true });
+      return;
+    }
+    var me = getUserBySocketId(socket.id);
+    if (!me || !data || !data.to) { if (typeof cb === 'function') cb({ ok:false, error:'参数错误' }); return; }
+    var target = getUserById(String(data.to));
+    if (!target) { if (typeof cb === 'function') cb({ ok:false, error:'用户不存在' }); return; }
+    if (!friendsEnabled()) { if (typeof cb === 'function') cb({ ok:true, disabled:true }); return; }
+    if (target.id === me.id || isFriend(me.id, target.id)) {
+      if (typeof cb === 'function') cb({ ok:true, already:true }); return;
+    }
+    /* 自动同意（默认关） */
+    if (friendData.autoAccept[target.id] === true) {
+      addFriendPair(me.id, target.id);
+      emitToUser(me.id, 'friend-added', { uid: target.id, name: target.name });
+      emitToUser(target.id, 'friend-added', { uid: me.id, name: me.name });
+      if (typeof cb === 'function') cb({ ok:true, autoAccepted:true });
+      return;
+    }
+    var reqs = _fReq(target.id);
+    if (!reqs.some(function(x){ return x && x.from === me.id; })) {
+      reqs.push({ from: me.id, name: me.name, time: Date.now(), message: String(data.message||'').slice(0,100) });
+      saveFriends();
+    }
+    emitToUser(target.id, 'friend-request-received', { from: me.id, name: me.name, time: Date.now() });
+    if (typeof cb === 'function') cb({ ok:true, sent:true });
+  });
+  socket.on('friend-accept', function (data, cb) {
+    /* ★ 只读模式或好友体系关闭时禁止好友写操作 */
+    if (config.readOnly || config.readonlyMode === true || !friendsEnabled()) {
+      socket.emit('readonly-blocked', { event: 'friend-write', reason: '只读模式或好友体系已关闭' });
+      if (typeof cb === 'function') cb({ ok:false, disabled:true, readonly:true });
+      return;
+    }
+    if (!friendsEnabled()) { if (typeof cb === 'function') cb({ ok:false, disabled:true }); return; }
+    var me = getUserBySocketId(socket.id);
+    if (!me || !data || !data.from) { if (typeof cb === 'function') cb({ ok:false }); return; }
+    var reqs = _fReq(me.id);
+    var idx = -1;
+    for (var i=0;i<reqs.length;i++) if (reqs[i] && reqs[i].from === data.from) { idx=i; break; }
+    if (idx === -1) { if (typeof cb === 'function') cb({ ok:false, error:'申请不存在' }); return; }
+    var other = getUserById(data.from);
+    addFriendPair(me.id, data.from);
+    if (other) {
+      emitToUser(other.id, 'friend-added', { uid: me.id, name: me.name });
+    }
+    var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
+    emitToUser(me.id, 'friend-snapshot', _fs);
+    if (typeof cb === 'function') cb({ ok:true });
+  });
+  socket.on('friend-reject', function (data, cb) {
+    /* ★ 只读模式或好友体系关闭时禁止好友写操作 */
+    if (config.readOnly || config.readonlyMode === true || !friendsEnabled()) {
+      socket.emit('readonly-blocked', { event: 'friend-write', reason: '只读模式或好友体系已关闭' });
+      if (typeof cb === 'function') cb({ ok:false, disabled:true, readonly:true });
+      return;
+    }
+    if (!friendsEnabled()) { if (typeof cb === 'function') cb({ ok:false, disabled:true }); return; }
+    var me = getUserBySocketId(socket.id);
+    if (!me || !data || !data.from) { if (typeof cb === 'function') cb({ ok:false }); return; }
+    friendData.requests[me.id] = _fReq(me.id).filter(function(x){ return !x || x.from !== data.from; });
+    saveFriends();
+    var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
+    emitToUser(me.id, 'friend-snapshot', _fs);
+    if (typeof cb === 'function') cb({ ok:true });
+  });
+  socket.on('friend-auto-accept', function (data, cb) {
+    /* ★ 只读模式或好友体系关闭时禁止好友写操作 */
+    if (config.readOnly || config.readonlyMode === true || !friendsEnabled()) {
+      socket.emit('readonly-blocked', { event: 'friend-write', reason: '只读模式或好友体系已关闭' });
+      if (typeof cb === 'function') cb({ ok:false, disabled:true, readonly:true });
+      return;
+    }
+    if (!friendsEnabled()) { if (typeof cb === 'function') cb({ ok:false, disabled:true }); return; }
+    var me = getUserBySocketId(socket.id);
+    if (!me) { if (typeof cb === 'function') cb({ ok:false }); return; }
+    friendData.autoAccept[me.id] = !!(data && data.enabled);
+    saveFriends();
+    if (typeof cb === 'function') cb({ ok:true, enabled: friendData.autoAccept[me.id] });
+  });
+  socket.on('friend-remove', function (data, cb) {
+    /* ★ 只读模式或好友体系关闭时禁止好友写操作 */
+    if (config.readOnly || config.readonlyMode === true || !friendsEnabled()) {
+      socket.emit('readonly-blocked', { event: 'friend-write', reason: '只读模式或好友体系已关闭' });
+      if (typeof cb === 'function') cb({ ok:false, disabled:true, readonly:true });
+      return;
+    }
+    if (!friendsEnabled()) { if (typeof cb === 'function') cb({ ok:false, disabled:true }); return; }
+    var me = getUserBySocketId(socket.id);
+    if (!me || !data || !data.uid) { if (typeof cb === 'function') cb({ ok:false }); return; }
+    friendData.lists[me.id] = _fList(me.id).filter(function(u){ return u !== data.uid; });
+    friendData.lists[data.uid] = (_fList(data.uid) || []).filter(function(u){ return u !== me.id; });
+    saveFriends();
+    var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
+    emitToUser(me.id, 'friend-snapshot', _fs);
+    if (typeof cb === 'function') cb({ ok:true });
+  });
+
+  /* ★ 列出「邀你进群」待处理邀请（用户离线期间收到的也在） */
+  socket.on('group-invites-get', function (data, cb) {
+    var me = getUserBySocketId(socket.id);
+    if (!me) { if (typeof cb === 'function') cb({ ok:false, invites:[] }); return; }
+    var out = groupInvites.filter(function(inv) {
+      return inv && inv.targetId === me.id && inv.status === 'pending';
+    }).map(function(inv) {
+      return { id:inv.id, groupId:inv.groupId, groupName:inv.groupName||'',
+        inviterId:inv.inviterId||'', inviterName:inv.inviterName||'', time:inv.time||0 };
+    });
+    if (typeof cb === 'function') cb({ ok:true, invites:out });
+    else socket.emit('group-invites-list', { ok:true, invites:out });
+  });
+
+socket.on('accept-group-invite', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user || !data || !data.inviteId) return;
     var idx = -1;
@@ -91619,6 +93471,8 @@ socket.on('private-message', function (data) {
           broadcastGroupList(uid);
         }
       });
+      notifyGroupOwner(group.id, '👤 ' + user.name + ' 加入了群聊', 'join');
+      pushGroupSystemMessage(group.id, '「' + user.name + '」加入了群聊', 'join');
     }
 
     if (invite.inviterId) {
@@ -91658,7 +93512,13 @@ socket.on('private-message', function (data) {
     if (!user || !data) return;
     var group = getGroupById(data.groupId);
     if (!group || !group.members.has(user.id)) return;
+    if (group.isGlobalChat || data.groupId === 'global_chat') {
+      socket.emit('group-error', '「全站共同聊天」不可退出');
+      return;
+    }
     group.members.delete(user.id);
+    notifyGroupOwner(group.id, '👤 ' + user.name + ' 退出了群聊', 'leave');
+    pushGroupSystemMessage(group.id, '「' + user.name + '」退出了群聊', 'leave');
 
     group.members.forEach(function (uid) {
       var u = getUserById(uid);
@@ -91693,6 +93553,10 @@ socket.on('private-message', function (data) {
     var group = getGroupById(data.groupId);
     if (!group) {
       socket.emit('group-error', '群不存在');
+      return;
+    }
+    if (group.isGlobalChat || data.groupId === 'global_chat') {
+      socket.emit('group-error', '「全站共同聊天」不可解散');
       return;
     }
     if (group.owner !== user.id && !user.isAdmin) {
@@ -91800,10 +93664,14 @@ socket.on('private-message', function (data) {
     if (!fromUser || !data) return;
     var group = getGroupById(data.groupId);
     if (!group) return;
+    if (group.isGlobalChat || data.groupId === 'global_chat') {
+      socket.emit('group-error', '「全站共同聊天」不可移除成员'); return;
+    }
     if (group.owner !== fromUser.id) { socket.emit('group-error', '只有群主可以移除成员'); return; }
     if (!group.members.has(data.memberId)) return;
     group.members.delete(data.memberId);
     var member = getUserById(data.memberId);
+    pushGroupSystemMessage(group.id, '「' + (member ? member.name : data.memberId) + '」被移出了群聊', 'kick');
     var mname = member ? member.name : data.memberId;
     group.members.forEach(function (uid) {
       var u = getUserById(uid);
@@ -91824,6 +93692,7 @@ socket.on('private-message', function (data) {
   socket.on('rename-group', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user || !data) return;
+    if (data.groupId === 'global_chat') { socket.emit('group-error', '「全站共同聊天」不可修改群名称'); return; }
     var group = getGroupById(data.groupId);
     if (!group) return;
     if (group.owner !== user.id) { socket.emit('group-error', '只有群主可以修改群名称'); return; }
@@ -91959,6 +93828,7 @@ socket.on('private-message', function (data) {
   socket.on('group-toggle-all-mute', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user || !data) return;
+    if (data.groupId === 'global_chat') { socket.emit('group-error', '「全站共同聊天」不可修改禁言设置'); return; }
     var group = getGroupById(data.groupId);
     if (!group) return;
     if (group.owner !== user.id && !user.isAdmin) {
@@ -93246,7 +95116,7 @@ if (!global.__roSchedHelpPrinted) {
       }
     } else {
       var _tidLow = String(targetId || '').toLowerCase();
-      if (_tidLow === 'wx_team' || _tidLow === 'wx_pay' ||
+      if (_tidLow === 'sys_team' || _tidLow === 'sys_pay' ||
           _tidLow === 'system') {
         socket.emit('wallet-error', '无法向系统账号发红包');
         return;
@@ -96980,8 +98850,12 @@ function handleExtraCommand(cmd) {
   var main = parts[0].toLowerCase();
   var args = parts.slice(1);
 
+  if (main === 'kfopen') {
+    console.log('💬 反馈中心地址: https://' + (require('os').hostname() || 'localhost') + ':' + PORT + '/kf');
+    return true;
+  }
   var KNOWN = {
-    kflist: 1, kfshow: 1, kfstats: 1, kfreply: 1, kfdel: 1, kfhelp: 1,
+    kflist: 1, kfshow: 1, kfstats: 1, kfreply: 1, kfdel: 1, kfhelp: 1, kfopen: 1,
     online: 1, whois: 1, wallet: 1, wallets: 1,
     broadcast: 1, wipe: 1, cleargroup: 1,
     sessions: 1, mem: 1, gc: 1, uptime: 1,
@@ -96998,6 +98872,7 @@ function handleExtraCommand(cmd) {
       var arg = String(args[1] || '').trim();
       if (!arg || arg.toLowerCase() === 'off') {
         config.readonlySchedule = { enabled: false, start: '23:00', end: '07:00' };
+if (typeof config.readonlyAutoEnabled !== 'boolean') config.readonlyAutoEnabled = true;
         try { saveJSONNow(F_CONFIG, config); } catch (e) { saveJSON(F_CONFIG, config); }
         _roScheduleWasActive = false;   /* ★ 重置状态标记 */
         console.log('⏰ 定时只读：已关闭（当前只读状态保持不变）');
@@ -97072,6 +98947,21 @@ function handleExtraCommand(cmd) {
       return true;
     }
 
+    if (sub === 'auto') {
+      var _a = String(parts[2] || '').toLowerCase();
+      if (_a === 'on' || _a === 'off') {
+        config.readonlyAutoEnabled = (_a === 'on');
+        try { saveJSONNow(F_CONFIG, config); } catch (e) { saveJSON(F_CONFIG, config); }
+        console.log('✅ 只读自动调度已' + (_a === 'on' ? '开启' : '关闭（规则保留，不生效）'));
+        try { _applyReadonlySchedule(); } catch (e) {}
+      } else {
+        console.log('=== 只读自动调度总开关 ===');
+        console.log('状态: ' + (config.readonlyAutoEnabled !== false ? '已开启' : '已关闭'));
+        console.log('用法: readonly auto on | readonly auto off');
+        console.log('      关闭后所有调度规则保留但不生效，不影响手动 readonly on/off。');
+      }
+      return true;
+    }
     if (sub === 'sched' || sub === 'schedule') {
       var schedSub = String(parts[2] || '').toLowerCase();  /* ← 若变量名不同见下方说明 */
       var schedArgs = parts.slice(3);
@@ -99286,6 +101176,127 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
       break;
     }
 
+    case 'friends': {
+      var _fa = String(args[1] || '').toLowerCase();
+      function _findUserRec(key) {
+        if (!key) return null;
+        var _k = String(key);
+        if (persistentUsers[_k]) return { name:_k, rec:persistentUsers[_k] };
+        for (var _n in persistentUsers) {
+          if (!persistentUsers.hasOwnProperty(_n)) continue;
+          var _r = persistentUsers[_n];
+          if (_r && (String(_r.id) === _k || String(_r.name) === _k)) return { name:_n, rec:_r };
+        }
+        return null;
+      }
+      function _broadcastFriends() {
+        try {
+          io.sockets.sockets.forEach(function (sk) {
+            if (!sk || !sk.data || !sk.data.userId) return;
+            try { sk.emit('friend-snapshot', friendSnapshot(sk.data.userId)); } catch (e) {}
+          });
+        } catch (e) {}
+      }
+      if (_fa === 'on' || _fa === 'off') {
+        friendData.enabled = (_fa === 'on');
+        saveFriends(); _broadcastFriends();
+        console.log('✅ 好友体系已' + (_fa === 'on' ? '开启' : '关闭（好友数据已保留，下次开启恢复）'));
+      } else if (_fa === 'list') {
+        var _fu = _findUserRec(args[2]);
+        if (args[2] && !_fu) { console.log('❌ 未找到用户: ' + args[2]); break; }
+        var _names = _fu ? [_fu] : Object.keys(persistentUsers).map(function(n){ return { name:n, rec:persistentUsers[n] }; });
+        for (var _i = 0; _i < _names.length; _i++) {
+          var _fl = (_fList(_names[_i].rec.id) || []).map(function(uid){
+            for (var _nn in persistentUsers) if (persistentUsers[_nn] && persistentUsers[_nn].id === uid) return persistentUsers[_nn].name + '(' + uid + ')';
+            return uid;
+          });
+          if (_fl.length) console.log('👥 ' + _names[_i].name + ' (' + _names[_i].rec.id + '): ' + _fl.join(', '));
+        }
+        console.log('✅ 好友列表查询完成');
+      } else if (_fa === 'requests') {
+        var _ru = _findUserRec(args[2]);
+        var _rkeys = _ru ? [_ru.rec.id] : Object.keys(friendData.requests || {});
+        var _total = 0;
+        for (var _ri = 0; _ri < _rkeys.length; _ri++) {
+          var _rq = friendData.requests[_rkeys[_ri]] || [];
+          for (var _rj = 0; _rj < _rq.length; _rj++) {
+            _total++;
+            console.log('📩 ' + _rkeys[_ri] + ' ← ' + (_rq[_rj].name || _rq[_rj].from) + ' (' + _rq[_rj].from + ')');
+          }
+        }
+        if (!_total) console.log('暂无待处理好友申请');
+      } else if (_fa === 'auto') {
+        var _av = String(args[2] || '').toLowerCase();
+        if (_av !== 'on' && _av !== 'off') { console.log('用法: friends auto on | off'); break; }
+        friendData.defaultAutoAccept = (_av === 'on');
+        saveFriends();
+        console.log('✅ 新用户默认自动同意好友申请已' + (_av === 'on' ? '开启' : '关闭'));
+      } else if (_fa === 'add' || _fa === 'del') {
+        var _a = _findUserRec(args[2]), _b = _findUserRec(args[3]);
+        if (!_a || !_b) { console.log('❌ 用法: friends ' + _fa + ' <用户A> <用户B>'); break; }
+        var _la = _fList(_a.rec.id), _lb = _fList(_b.rec.id);
+        if (_fa === 'add') {
+          if (_la.indexOf(_b.rec.id) === -1) _la.push(_b.rec.id);
+          if (_lb.indexOf(_a.rec.id) === -1) _lb.push(_a.rec.id);
+        } else {
+          friendData.lists[_a.rec.id] = _la.filter(function(u){ return u !== _b.rec.id; });
+          friendData.lists[_b.rec.id] = _lb.filter(function(u){ return u !== _a.rec.id; });
+        }
+        saveFriends(); _broadcastFriends();
+        console.log('✅ 已' + (_fa === 'add' ? '建立' : '解除') + '好友: ' + _a.name + ' ↔ ' + _b.name);
+      } else {
+        var _reqs = 0;
+        for (var _rk in friendData.requests) if (friendData.requests.hasOwnProperty(_rk)) _reqs += (friendData.requests[_rk] || []).length;
+        console.log('=== 好友体系 ===');
+        console.log('状态: ' + (friendsEnabled() ? '已开启' : '已关闭（数据已保留）'));
+        console.log('好友用户数: ' + Object.keys(friendData.lists || {}).length + ' 人');
+        console.log('待处理申请: ' + _reqs + ' 条');
+        console.log('用法: friends on|off|list|requests|auto|add|del（仅命令行）');
+      }
+      break;
+    }
+    case 'api': {
+      console.log('=== API 与传输 ===');
+      console.log('登录验证: 已启用（gw_session / X-User-Id + X-Auth-Token）');
+      console.log('按需接口: /api/profile  /api/user/list  /api/groups  /api/history/session');
+      console.log('只读放行: GET/HEAD 查询类请求（POST/PUT/DELETE 仍拦截）');
+      console.log('传输压缩: HTML Brotli/Gzip 预压缩 + 分段流式；lite 独立精简版');
+      break;
+    }
+    case 'apitest': {
+      console.log('🔍 自检 API 鉴权（不带凭证请求 /api/profile ...）');
+      try {
+        var _req = https.request({ host:'127.0.0.1', port:PORT, path:'/api/profile?userId=' +
+          encodeURIComponent(String(uidCounter > 0 ? 1 : 0)), method:'GET', rejectUnauthorized:false }, function (_r) {
+          var _b = ''; _r.on('data', function(_d){ _b += _d; });
+          _r.on('end', function(){
+            console.log('  状态: ' + _r.statusCode + '  响应: ' + _b.slice(0, 120));
+            console.log(_r.statusCode === 401 ? '✅ 鉴权有效：未登录请求被拒绝' : '⚠️ 鉴权异常：未登录请求未被拒绝');
+          });
+        });
+        _req.on('error', function(e){ console.log('  ⚠️ 本地自检连接失败: ' + e.message); });
+        _req.end();
+      } catch (e) { console.log('  ⚠️ 自检失败: ' + e.message); }
+      break;
+    }
+    case 'uidnext': {
+      var _n = parseInt(args[1], 10);
+      if (!isNaN(_n) && _n >= 0) {
+        uidCounter = _n;
+        saveJSONNow(F_UID_COUNTER, { next: uidCounter });
+        console.log('✅ 下一个注册 UID 已设为 ' + String(uidCounter + 1).padStart(10, '0'));
+      } else {
+        console.log('当前 UID 计数: ' + uidCounter + '，下一个注册 UID: ' + String(uidCounter + 1).padStart(10, '0'));
+      }
+      break;
+    }
+    case 'uidmap': {
+      var _m = loadJSON(F_UID_MIGRATED, null);
+      if (!_m || !_m.map) { console.log('尚无一次性 UID 迁移记录'); break; }
+      console.log('=== 一次性 UID 迁移映射（' + _m.count + ' 用户 / ' + _m.files + ' 文件）===');
+      for (var _old in _m.map) if (_m.map.hasOwnProperty(_old)) console.log('  ' + _old + ' → ' + _m.map[_old]);
+      break;
+    }
     case 'allroute':
     case 'all': {
       var _a = (args[1] || '').toLowerCase();
@@ -99904,6 +101915,11 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
     case 'help':
       console.log([
         '',
+        '╔══════════════════════════════════════════════════════════╗',
+        '║  LAN-Chat 命令行中心 · 全部命令均支持 help 中的写法          ║',
+        '║  提示：只读模式下仅允许查看类命令；friends on|off 仅命令行    ║',
+        '╚══════════════════════════════════════════════════════════╝',
+        '',
         '【用户管理】',
         '  list                     - 列出在线用户',
         '  users                    - 列出全部用户（含离线）',
@@ -99947,7 +101963,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '  history                   - 查看聊天记录统计',
         '  （节日福利系统已移除）',
         '',
-        '【消息审核（v0.25.0 新增）】',
+        '【消息审核】',
         '  moderation                - 查看审核系统状态与帮助',
         '  moderation on | off       - 开启 / 关闭',
         '  moderation block | flag   - 切换「拦截」/「标记」模式',
@@ -99957,7 +101973,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '  modqueue                  - 查看待审核队列',
         '  modclear                  - 清空待审队列',
         '',
-        '【风控系统（v0.25.0 / v0.25.1）】',
+        '【风控系统】',
         '  risk                      - 查看风控状态与帮助（也可直接查看风险评分）',
         '  risk on | off             - 开启 / 关闭',
         '  risk events [N]           - 查看最近 N 条风控事件',
@@ -100002,7 +102018,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '  delredpacket <红包ID>     - 删除指定红包',
         '  cleardeadredpackets       - 清理已过期红包',
         '',
-        '【只读模式（v0.30.0 新增 / v0.32.0 扩展调度）】',
+        '【只读模式与调度】',
         '  readonly on | off         - 开启 / 关闭只读模式（写操作 / API / 下载 / 音乐全禁）',
         '  readonly status           - 查看当前只读状态（含调度规则概览）',
         '  readonly reset-login      - 清空只读模式下单 IP 登录限流计数',
@@ -100014,7 +102030,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '  readonly sched clear                    清空全部规则',
         '  readonly sched help                     查看调度命令详细帮助',
         '',
-        '【反馈中心（v0.31.0 新增）】',
+        '【反馈中心】',
         '  kflist [n]                - 列出最近 n 条用户反馈（默认 10）',
         '  kfshow <反馈编号>         - 查看指定反馈详情（含回复历史）',
         '  kfstats                   - 查看反馈统计（状态 / 分类 / 优先级 / 高优待处理）',
@@ -100023,7 +102039,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '  kfopen                    - 显示反馈中心访问地址（/kf）',
         '  kfhelp                    - 显示反馈中心命令帮助',
         '',
-        '【系统运维扩展（v0.31.0 新增）】',
+        '【系统运维】',
         '  online                    - 列出在线用户（含 ID / IP / 设备）',
         '  whois <昵称或ID>          - 查看用户完整档案（含注册时间 / 最后活跃）',
         '  sessions                  - 会话统计（私聊数 / 群聊数 / 消息总量）',
@@ -100033,11 +102049,28 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '  wipe <昵称>               - 清空该用户的全部私聊会话（不可恢复）',
         '  broadcast <文本>          - 广播全局公告（等同 announce，兼容别名）',
         '',
+        '【好友体系】',
+        '  friends on | off           - 开启/关闭好友体系（关闭保留数据，立即广播）',
+        '  friends                    - 查看好友体系状态（开关/好友数/申请数）',
+        '  friends list [用户名]      - 查看好友列表',
+        '  friends requests [用户名]  - 查看待处理好友申请',
+        '  friends auto on | off      - 新用户默认自动同意好友申请（默认关）',
+        '  friends add <用户A> <用户B> - 管理员强制建立好友关系',
+        '  friends del <用户A> <用户B> - 管理员强制解除好友关系',
+        '',
+        '【UID 体系】',
+        '  uidnext [n]                - 查看 / 设置下一个注册 UID（0000000001 起累积）',
+        '  uidmap                     - 查看一次性旧 UID 迁移映射',
+        '',
+        '【API 与传输】',
+        '  api                        - 查看 API 登录验证与按需接口状态',
+        '  apitest                    - 自检 API 鉴权（未带凭证应返回 401）',
+        '',
         '【路由与接口】',
         '  allroute on | off          - 开启/关闭 /all 路由（列出全部 HTTP 路径）',
         '  allroute                   - 查看 /all 路由状态',
         '',
-        '【AI 翻译（v0.37.0 新增）】',
+        '【AI 翻译】',
         '  aiapi                     - 查看当前 AI 翻译接口配置',
         '  aiapi <baseurl> <apikey>  - 设置 OpenAI 兼容翻译接口（如 DeepSeek / 通义 / OpenAI）',
         '                              设置后消息翻译走服务端代理，密钥不暴露给客户端',
@@ -100521,9 +102554,6 @@ if (isNaN(PORT) || PORT < 1 || PORT > 65535) {
   PORT = 3000;
 }
 
-/* ★ P0：重复的 uncaughtException 处理器已移除。
-   统一由文件顶部（BOOT 区）的处理器负责：sysLog + 结构化日志 + 致命重启倒计时。 */
-
 function crashLog(title, err, hint) {
   var _s = err && err.stack ? err.stack : String(err || '');
   console.error('');
@@ -100802,15 +102832,11 @@ process.on('SIGTERM', function () {
   _gracefulSaveAndExit(0);
 });
 
-/* ★ 优雅停服通道：Windows 下 detached 启动的进程收不到外部 SIGINT/SIGTERM，
-   部署脚本写 files/_shutdown.now 触发本进程自行保存全部数据后退出，
-   避免 Stop-Process -Force 硬杀丢失防抖窗口内的写入（群公告等）。 */
+/* ★ 优雅停服通道 */
 var _shutdownFlagPath = path.join(DATA_DIR_EARLY, '_shutdown.now');
 var _shutdownWatch = setInterval(function () {
   try {
     if (fs.existsSync(_shutdownFlagPath)) {
-      /* ★ 陈旧标记保护：强杀兜底后遗留的旧标记（>30 秒）直接忽略删除，
-         防止新进程一启动就误触发优雅退出 */
       var _stale = false;
       try {
         var _fv = fs.readFileSync(_shutdownFlagPath, 'utf8').trim();
