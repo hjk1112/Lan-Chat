@@ -20,6 +20,11 @@
 - 🗺️ `/all` 路由列表（命令行 `allroute on` 开启）
 - 🧧 红包 / 钱包 / 空间动态 / 音乐库 / 文件传输
 - 🛡️ 防攻击、风控、只读模式、IP 封禁、管理员面板
+- 👥 好友体系（申请/同意/删除/自动同意）、在线用户与好友界面分离、名片
+- 🗳️ 群投票、群文件、群相册（支持删除与上传者名片）
+- 🧰 小工具（计算器 / 播放器 / 录音机 / 时钟）
+- 🔔 举报与处罚（警告 / 禁言 / 封禁及自定义时长），安全通知在系统会话展示
+- 🧪 浏览器聊天记录缓存（实验性，设置中开启与一键清空）、跨年彩蛋
 
 ### 🚀 快速开始
 
@@ -44,7 +49,8 @@ node --expose-gc --max-old-space-size=1024 server.js
 **4. 访问**
 
 浏览器打开 https://localhost:3000 （首次会有自签名证书提示，选择继续）。
-局域网内其它设备访问 https://<本机IP>:3000 ，需放行防火墙 3000 端口；备用 HTTP 下载端口为 3001。
+局域网内其它设备访问 https://<本机IP>:3000 ，需放行防火墙 3000 端口；备用 HTTP 下载端口为 3001（主端口 + 1）。
+可通过环境变量自定义端口：`PORT=3005 HTTP_DL_PORT=3006 node server.js`（`server.js` 不写死测试端口）。
 
 > 域名、隧道设置、证书、聊天记录等全部保存在 `files/` 目录；`server.js` 不硬编码任何域名。
 
@@ -101,6 +107,11 @@ A **single-file** LAN instant-messaging demo built with Node.js, Socket.IO and W
 - 🗺️ `/all` route list (enable with `allroute on` in the server console)
 - 🧧 Red packets / wallet / moments / music library / file transfer
 - 🛡️ Attack guard, risk control, read-only mode, IP bans, admin panel
+- 👥 Friends system, online users & friends separated, profile cards
+- 🗳️ Group polls, files & albums (deletable, uploader profile cards)
+- 🧰 Built-in tools (calculator / player / recorder / clock)
+- 🔔 Reports & punishments (warn / mute / ban with duration), safety notices in System chat
+- 🧪 Experimental browser chat cache (toggle & clear in Settings), New Year easter egg
 
 ### 🚀 Quick Start
 
@@ -125,7 +136,8 @@ node --expose-gc --max-old-space-size=1024 server.js
 **4. Open the app**
 
 Visit https://localhost:3000 (accept the self-signed certificate on first run).
-Other LAN devices use https://<your-IP>:3000 (allow port 3000 through the firewall). A backup HTTP download port runs on 3001.
+Other LAN devices use https://<your-IP>:3000 (allow port 3000 through the firewall). A backup HTTP download port runs on 3001 (main port + 1).
+Customize ports via environment variables: `PORT=3005 HTTP_DL_PORT=3006 node server.js` (no test ports are hard-coded in `server.js`).
 
 > Domain, tunnel settings, certificates and chat history are all stored in `files/`. No domain is hard-coded in `server.js`.
 
