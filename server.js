@@ -46,7 +46,7 @@
     }
     ['log', 'error', 'warn'].forEach(_wrap);
     setInterval(function () { ['log', 'error', 'warn'].forEach(_wrap); }, 2000);
-    try { _log.call(console, '📦 代码版本: 20261226-0255 · 群聊修复·公告·磁盘统计·终测'); } catch (e) {}
+    try { _log.call(console, '📦 代码版本: 20261227-1310 · 功能完善与体验优化·0.46.0'); } catch (e) {}
     function _crashLog(kind, err) {
       var msg = (err && (err.stack || err.message)) || String(err);
       try { fs0.appendFileSync(path0.join(logDir, 'crash.log'), Buffer.from('[' + new Date().toLocaleString('zh-CN', { hour12: false }) + '] ' + kind + '\n' + String(msg).slice(0, 4000) + '\n\n', 'utf8')); } catch (e) {}
@@ -1896,7 +1896,7 @@ var PAGE_NAMES = {
   '/music': '音乐库',
   '/notice': '公告页',
   '/privacy': '隐私政策',
-  '/yingyong': '引用',
+  '/yinyong': '引用',
 };
 
 function _clientIp(req) {
@@ -2681,6 +2681,30 @@ var F_BURN = path.join(DATA_DIR, 'burn.json');
 var F_RISK_EVENTS = path.join(DATA_DIR, 'risk_events.json');
 var F_RISK_CONFIG = path.join(DATA_DIR, 'risk_control.json');
 var F_REPORTS = path.join(DATA_DIR, 'reports.json');
+/* ★ 安全中心通知（处罚/举报结果）持久化 */
+var F_SAFETY = path.join(DATA_DIR, 'safety_notices.json');
+var safetyNotices = loadJSON(F_SAFETY, []);
+if (!Array.isArray(safetyNotices)) safetyNotices = [];
+function saveSafetyNotices() { saveJSON(F_SAFETY, safetyNotices.slice(0, 500)); }
+function addSafetyNotice(userId, card) {
+  try {
+    if (!userId || !card) return;
+    var rec = {
+      id: card.id || ('safe_' + Date.now().toString(36)),
+      userId: String(userId),
+      kind: card.safetyKind || 'warn',
+      title: card.title || '安全提醒',
+      subtitle: card.subtitle || '安全中心',
+      body: card.body || '',
+      reportId: card.reportId || '',
+      time: Date.now(),
+      read: false
+    };
+    safetyNotices.unshift(rec);
+    if (safetyNotices.length > 500) safetyNotices.length = 500;
+    saveSafetyNotices();
+  } catch (e) { console.warn('[safety] 记录失败:', e && e.message); }
+}
 
 var MAX_TEXT_LEN = 10000;                     /* 单条文本消息字符上限 */
 var MAX_FILE_DATA_LEN = 1.2e8;                /* base64 fileData 字符上限（≈ 90MB 原始） */
@@ -10658,6 +10682,22 @@ html.is-pc .mobile-group-manage-btn{ display:none !important; }
 .msg-edit-btn:hover{filter:brightness(.94)}
 .msg-edit-save{background:var(--bg-btn-primary);color:#fff}
 .msg-edit-cancel{background:var(--border-input);color:var(--text-primary)}
+/* ★ 群投票卡片 */
+.vote-card{max-width:340px;border-radius:12px;overflow:hidden;background:var(--bg-input,#fff);border:1px solid var(--border-input);box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.vote-card .vc-head{padding:12px 14px;background:linear-gradient(135deg,#e8f4ff,#f4faff);border-bottom:1px solid var(--border-input);font-weight:700;font-size:14.5px;line-height:1.5;color:var(--text-primary);white-space:pre-wrap}
+.vote-card .vc-opts{padding:8px 14px 10px}
+.vote-card .vc-opt{position:relative;display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:6px;border-radius:8px;background:rgba(0,0,0,.03);font-size:13px;cursor:pointer;overflow:hidden}
+.vote-card .vc-opt:hover{border:1px solid rgba(7,193,96,.4)}
+.vote-card .vc-opt>span[style*="width"]{position:absolute;left:0;top:0;bottom:0;background:rgba(7,193,96,.16);border-radius:8px;transition:width .3s ease}
+.vote-card .vc-meta{padding:0 14px 8px;font-size:11.5px;color:var(--text-muted)}
+.vote-card .vc-opt .vc-pct{margin-left:auto;font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.vote-card .vc-opt .vc-bar{position:absolute;left:0;top:0;bottom:0;border-radius:8px;background:rgba(7,193,96,.16);z-index:0}
+.vote-card .vc-opt>span{position:relative;z-index:1}
+.vote-card .vc-foot{padding:8px 14px;border-top:1px solid var(--border-input);font-size:11.5px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center}
+.vote-card .vc-btn{padding:4px 12px;border:0;border-radius:14px;background:var(--bg-btn-primary,#07c160);color:#fff;font-size:12px;cursor:pointer;font-family:inherit}
+/* ★ 举报理由卡片 */
+.report-reason-card.selected{border-color:#e53935 !important;background:rgba(229,57,53,.08) !important}
+.report-reason-card:hover{border-color:rgba(229,57,53,.4)}
 .msg-edited-tag{
   display:inline-block;font-size:11px;color:var(--text-muted);
   margin-top:3px;font-style:italic;opacity:.75;
@@ -14471,30 +14511,24 @@ html.is-mobile #profileModal .profile-card {
     text-align: center;
     margin: 0;
   }
-  .settings-panel .settings-close-x,
-  .wallet-card .wallet-close,
+  /* ★ 修复关于面板排版：关闭按钮原被改成左侧居中且 font-size:0（空白圆圈），改回右上角 × */
   .about-close-x {
-    position: absolute;
-    left: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    padding: 0;
+    position: absolute !important;
+    left: auto !important;
+    top: 10px !important;
+    right: 12px !important;
+    transform: none !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    padding: 0 !important;
     border-radius: 50%;
     background: transparent;
-    font-size: 0;
+    font-size: 22px !important;
+    line-height: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-  }
-  .settings-panel .settings-close-x::before,
-  .wallet-card .wallet-close::before {
-    content: '‹';
-    font-size: 28px;
-    font-weight: 300;
-    transform: translateY(-2px);
   }
   .settings-content-scroll,
   .wallet-card .wallet-panel,
@@ -16422,8 +16456,8 @@ html.is-mobile .settings-panel .btn-cancel {
   animation:updateBannerSlideIn .4s cubic-bezier(.16,1,.3,1);
 }
 @keyframes updateBannerSlideIn{
-  from{opacity:0;transform:translateX(-50%) translateY(-30px)}
-  to{opacity:1;transform:translateX(-50%) translateY(0)}
+  from{opacity:0;transform:translateY(-20px)}
+  to{opacity:1;transform:translateY(0)}
 }
 .update-banner .update-banner-icon{
   font-size:18px;
@@ -16508,11 +16542,13 @@ html.is-watch .update-banner .update-banner-icon{font-size:14px}
 html.is-watch .update-banner .update-banner-btn{font-size:11px;padding:3px 8px}
 
 .concurrent-banner{
+  /* ★ 多设备登录提示常驻在联系人栏（侧栏）顶部，不遮挡聊天区 */
   position:fixed;
-  top:14px;
-  left:50%;
-  transform:translateX(-50%) translateY(-30px);
-  display:none;
+  top:calc(var(--header-height, 56px) + env(safe-area-inset-top, 0px));
+  left:8px;
+  width:calc(var(--sidebar-width, 280px) - 16px);
+  max-width:calc(100vw - 16px);
+  transform:none;
   align-items:center;
   gap:10px;
   padding:10px 16px;
@@ -16533,7 +16569,7 @@ html.is-watch .update-banner .update-banner-btn{font-size:11px;padding:3px 8px}
 .concurrent-banner.show{
   display:flex;
   opacity:1;
-  transform:translateX(-50%) translateY(0);
+  transform:none;
   animation:concurrentBannerSlideIn .4s cubic-bezier(.16,1,.3,1);
 }
 @keyframes concurrentBannerSlideIn{
@@ -16595,6 +16631,7 @@ html.is-watch .update-banner .update-banner-btn{font-size:11px;padding:3px 8px}
 }
 @media (max-width:480px){
   .concurrent-banner{
+    top:calc(var(--header-height, 56px) + 6px + env(safe-area-inset-top, 0px)) !important;
     left:12px;
     right:12px;
     transform:translateY(-30px);
@@ -21932,6 +21969,12 @@ html.gsp-anim-off .group-side-panel .gsp-member:hover {
   .signin-cal-box{ width:100vw !important; max-width:100vw !important;
     height:100vh; height:100dvh; max-height:100vh; max-height:100dvh;
     border-radius:0 !important; }
+  /* ★ 修复移动端签到日历排版：modal-box padding:0 导致内容贴边 */
+  .signin-cal-box > .sc-stats{ margin:14px 14px 10px !important; }
+  .signin-cal-box > .sc-nav{ margin:0 14px 10px !important; }
+  .signin-cal-box > .sc-weekdays{ margin:0 14px 4px !important; }
+  .signin-cal-box > .sc-grid{ margin:0 14px !important; }
+  .signin-cal-box > .modal-actions{ padding:12px 14px calc(14px + env(safe-area-inset-bottom, 0px)) !important; }
   .sc-stat-num{ font-size:19px; }
   .sc-stat-label{ font-size:11px; }
   .sc-cell{ font-size:12.5px; min-height:32px; border-radius:8px; }
@@ -29488,6 +29531,7 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
     </div>
     <div class="user-info">
       <span class="nickname" id="headerNickname">未登录</span>
+      <button type="button" class="online-count" id="safetyCenterBtn" style="position:relative;border:1px solid rgba(30,136,229,.4);background:rgba(30,136,229,.12);color:#1e88e5;" title="安全中心">🛡️ 安全中心<span id="safetyUnreadDot" style="display:none;position:absolute;top:-5px;right:-5px;background:#f04;color:#fff;border-radius:9px;font-size:10px;min-width:16px;padding:0 4px;line-height:16px;text-align:center;font-weight:700;">0</span></button>
       <button type="button" class="online-count" id="onlineCount" style="position:relative;"
               data-i18n-title="onlineCountTitle"
               title="查看全部用户">🟢 0人在线<span id="friendReqDot" style="display:none;position:absolute;top:-5px;right:-5px;background:#f04;color:#fff;border-radius:9px;font-size:10px;min-width:16px;padding:0 4px;line-height:16px;text-align:center;font-weight:700;">0</span></button>
@@ -29534,7 +29578,8 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
         <span class="mobile-sidebar-title" data-i18n="appTitle" style="order:1;text-align:left;">局域网·聊天</span>
         <button class="mobile-sidebar-search" id="mobileGlobalSearchBtn"
                 type="button" title="全局搜索" aria-label="全局搜索">🔍</button>
-        <button class="mobile-sidebar-newgroup" id="sidebarFriendsBtn" type="button" title="好友" aria-label="好友" style="order:2;background:rgba(7,193,96,.16);box-shadow:none;position:relative;">👥<span id="mobileFriendsBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
+        <button class="mobile-sidebar-newgroup" id="sidebarOnlineUsersBtn" type="button" title="全部用户" aria-label="全部用户" style="order:2;background:rgba(30,136,229,.16);box-shadow:none;">👥</button>
+      <button class="mobile-sidebar-newgroup" id="sidebarFriendsBtn" type="button" title="好友" aria-label="好友" style="order:2;background:rgba(7,193,96,.16);box-shadow:none;position:relative;">👥<span id="mobileFriendsBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
         <button class="mobile-sidebar-newgroup" id="sidebarInvitesBtn"
                 type="button" title="邀你进群" aria-label="邀你进群" style="order:2;background:rgba(30,136,229,.16);box-shadow:none;">📨<span id="mobileInvitesBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
         <button class="mobile-sidebar-newgroup" id="sidebarNewGroupBtn"
@@ -29549,6 +29594,7 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
       <button class="create-group-btn" id="createGroupBtn">➕ 创建群聊</button>
       <button class="refresh-contacts-btn" id="refreshContactsBtn">🔄 刷新联系人</button>
       <button class="refresh-contacts-btn" id="groupInvitesBtn" style="background:rgba(30,136,229,.12);border-color:rgba(30,136,229,.4);">📨 邀你进群</button>
+      <button class="refresh-contacts-btn" id="sidebarAllUsersBtn" style="background:rgba(30,136,229,.12);border-color:rgba(30,136,229,.4);">👥 全部用户</button>
       <div class="section-title">👤 私聊</div>
       <div id="privateList"></div>
       <div class="section-title">👥 群聊</div>
@@ -30206,12 +30252,12 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
     <h3 style="margin:0 0 10px;display:flex;align-items:center;gap:8px;">👥 好友
       <span id="frReqBadge" style="display:none;background:#f04;color:#fff;border-radius:9px;font-size:11px;padding:0 6px;line-height:17px;">0</span>
     </h3>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;">
-      <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="frAutoAccept"> 自动同意好友申请（默认关）</label>
-      <button type="button" id="frTabFriends" style="margin-left:auto;padding:4px 10px;border:1px solid #07c160;border-radius:10px;background:rgba(7,193,96,.12);color:#07c160;cursor:pointer;">好友</button>
-      <button type="button" id="frTabRequests" style="padding:4px 10px;border:1px solid #1e88e5;border-radius:10px;background:transparent;color:#1e88e5;cursor:pointer;">想加你为好友</button>
-      <button type="button" id="frTabAll" style="padding:4px 10px;border:1px solid #888;border-radius:10px;background:transparent;color:var(--text-muted);cursor:pointer;">全站用户</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;align-items:center;">
+      <button type="button" id="frTabFriends" style="flex:1 1 0;min-width:0;padding:6px 8px;border:1px solid #07c160;border-radius:10px;background:rgba(7,193,96,.12);color:#07c160;cursor:pointer;white-space:nowrap;font-family:inherit;font-size:12px;">好友</button>
+      <button type="button" id="frTabRequests" style="flex:1 1 0;min-width:0;padding:6px 8px;border:1px solid #1e88e5;border-radius:10px;background:transparent;color:#1e88e5;cursor:pointer;white-space:nowrap;font-family:inherit;font-size:12px;">想加你为好友<span id="frReqBadge2" style="display:none;background:#f04;color:#fff;border-radius:9px;font-size:10px;padding:0 5px;line-height:15px;margin-left:3px;vertical-align:1px;">0</span></button>
+      <button type="button" id="frTabAll" style="flex:1 1 0;min-width:0;padding:6px 8px;border:1px solid #888;border-radius:10px;background:transparent;color:var(--text-muted);cursor:pointer;white-space:nowrap;font-family:inherit;font-size:12px;">全部用户</button>
     </div>
+    <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:var(--text-secondary);margin-bottom:8px;user-select:none;"><input type="checkbox" id="frAutoAccept"> 自动同意好友申请（默认关）</label>
     <input id="frSearch" placeholder="🔍 搜索用户 / ID" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--border-input);border-radius:10px;background:var(--bg-input);color:var(--text-primary);font-size:13px;margin-bottom:8px;">
     <div id="frList" style="flex:1;overflow-y:auto;min-height:180px;"></div>
     <div class="modal-actions"><button class="btn-cancel" id="closeFriendsModal">关闭</button></div>
@@ -30332,25 +30378,14 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setThemeMode">主题模式</span>
             <select id="setThemeMode">
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-              <option value="auto">跟随系统</option>
+    '      \'<option value="light">浅色</option>\'+',
+    '      \'<option value="dark">深色</option>\'+',
+    '      \'<option value="auto">跟随系统</option>\'+',
             </select>
           </div>
-          <div class="setting-row">
-            <span>液态玻璃 <small style="color:var(--text-muted);font-weight:normal;">（iOS 26/27 风格）</small></span>
-            <select id="setLiquidGlass">
-              <option value="off" data-i18n="setMotionOff">关闭</option>
-              <option value="standard" data-i18n="setSoundBeep">标准</option>
-              <option value="enhanced" data-i18n="setLiquidGlassEnhanced">增强（SVG 折射）</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <span>磨砂玻璃 <small style="color:var(--text-muted);font-weight:normal;">（Windows 11 / macOS 风格）</small></span>
-            <label class="switch"><input type="checkbox" id="setFrostedGlass"><span class="slider"></span></label>
-          </div>
-          <div class="setting-row" style="font-size:12px;color:var(--text-muted);border-bottom:none;padding-top:0;">
-            <span style="line-height:1.5;">液态玻璃与磨砂玻璃互斥，开启其中一个会自动关闭另一个。</span>
+<div class="setting-row">
+            <span>功能设置</span>
+            <button type="button" class="btn-cancel" id="openFeatureSettingsBtn" style="padding:5px 12px;font-size:12px;border-radius:8px;">管理功能</button>
           </div>
           <div class="setting-row">
             <span data-i18n="setShowNetworkStatus">显示网络状态</span>
@@ -30359,9 +30394,9 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setMotionLevel">界面动效</span>
             <select id="setMotionLevel">
-              <option value="full">标准</option>
+    '      \'<option value="full">标准</option>\'+',
               <option value="reduced" data-i18n="setMotionReduced">精简</option>
-              <option value="off">关闭</option>
+    '      \'<option value="off">关闭</option>\'+',
             </select>
           </div>
           <div class="setting-row">
@@ -30490,10 +30525,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setSoundType">提示音</span>
             <select id="setSoundType">
-              <option value="beep">标准</option>
+    '      \'<option value="beep">标准</option>\'+',
               <option value="drop" data-i18n="setSoundDrop">水滴</option>
               <option value="bell" data-i18n="setSoundBell">铃声</option>
-              <option value="none">静音</option>
+    '      \'<option value="none">静音</option>\'+',
             </select>
           </div>
           <!-- 提示音音量 -->
@@ -30677,7 +30712,7 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
             <label class="switch"><input type="checkbox" id="setAutoSaveDraft" checked><span class="slider"></span></label>
           </div>
           <div class="setting-row" title="实验性：把聊天记录缓存在本机，下次打开优先显示缓存，减少传输；版本更新后自动清空">
-            <span>🧪 本地记录缓存（实验性）<small style="color:var(--text-muted);font-weight:normal;"> · 减少传输</small></span>
+            <span>🧪 浏览器聊天记录缓存（实验性）<small style="color:var(--text-muted);font-weight:normal;"> · 本地保存与界面缓存统一开关</small></span>
             <label class="switch"><input type="checkbox" id="setCacheHistory"><span class="slider"></span></label>
           </div>
           <div class="setting-row">
@@ -30821,8 +30856,8 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
             <span data-i18n="setVoiceSpeed">语音默认倍速</span>
             <select id="setVoiceSpeed">
               <option value="1" selected>1x</option>
-              <option value="1.5">1.5x</option>
-              <option value="2">2x</option>
+    '      \'<option value="1.5">1.5x</option>\'+',
+    '      \'<option value="2">2x</option>\'+',
             </select>
           </div>
           <div class="setting-row">
@@ -30870,10 +30905,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setLanguage">界面语言</span>
 <select id="setLanguage">
-  <option value="zh">简体中文</option>
-  <option value="zh-TW">繁體中文</option>
-  <option value="zh-wenyan">文言文</option>
-  <option value="en">English</option>
+    '      \'<option value="zh">简体中文</option>\'+',
+    '      \'<option value="zh-TW">繁體中文</option>\'+',
+    '      \'<option value="zh-wenyan">文言文</option>\'+',
+    '      \'<option value="en">English</option>\'+',
 </select>
           </div>
           <!-- 语言翻译完善度提示 -->
@@ -31141,7 +31176,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
       <div class="about-logo">💬</div>
       <div class="about-app-name" data-i18n="appTitle">局域网·聊天</div>
       <div class="about-version"><span id="aboutVersionNum">__CHANGELOG_VERSION__</span> · <span data-i18n="aboutTagline">局域网即时通讯演示</span></div>
-    <div style="margin-top:8px;font-size:12px;"><a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:var(--accent,#07c160);text-decoration:none;">⭐ 开源地址：github.com/hjk1112/Lan-Chat</a></div>
+    <div style="margin-top:8px;font-size:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+      <a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:var(--accent,#07c160);text-decoration:none;">⭐ 开源地址：github.com/hjk1112/Lan-Chat</a>
+      <a href="/yinyong" style="color:var(--accent,#07c160);text-decoration:none;">🧩 开源软件与引用</a>
+    </div>
       <div class="about-desc" data-i18n="aboutDesc">
         基于 Node.js + Socket.IO + WebRTC 构建的局域网聊天工具。
         支持私聊、群聊、语音/视频通话、空间动态、红包、钱包、文件传输等功能，
@@ -33673,9 +33711,10 @@ var state = {
   groupActivity: {}, announcementHistory: {}, announcementReads: {},
   jumpToMsgId: null,
   historyHasMore: {}, historyLoading: {},
+  _sessionLoading: {}, /* ★ 会话首屏加载中：显示"正在加载…"而非"暂无消息" */
   _draftSyncTimer: null, replyPreview: null,
   netDetailsOpen: false,
-  netStats: { samples: [], min: 0, max: 0, avg: 0, count: 0, uptime: 0, reconnects: 0 },
+  netStats: { samples: [], min: 0, max: 0, avg: 0, count: 0, uptime: 0, reconnects: 0, sent: 0, recv: 0, loss: 0 },
   readOnly: false,
   dsh: { features: {}, snapshot: null },
   dshSync: null,
@@ -33687,6 +33726,8 @@ window.state = state;
 
 try { state.lang = localStorage.getItem('lang') || 'zh'; } catch (e) {}
 if (['zh', 'zh-TW', 'zh-wenyan', 'en'].indexOf(state.lang) === -1) state.lang = 'zh';
+/* ★ 告知服务端当前语言（服务端据此只下发对应语言包） */
+try { document.cookie = 'gwLang=' + encodeURIComponent(state.lang) + ';path=/;max-age=' + (365*86400); } catch (e) {}
 
 /* 强制布局模式（auto / pc / mobile），localStorage 持久化 */
 try {
@@ -35035,6 +35076,7 @@ var I18N = {
     msgPlaceholder: '输入消息...',
     sendBtn: '发送',
     emptyMsg: '暂无消息，打个招呼吧 👋',
+  loadingMessages: '正在加载消息…',
     placeholderTitle: '请从左侧选择联系人',
     settingsTitle: '🔧 设置',
     setTimeMode: '时间显示方式',
@@ -36617,6 +36659,7 @@ shortcutHintSettings: 'Ctrl+, 打开设置',
     msgPlaceholder: 'Type a message...',
     sendBtn: 'Send',
     emptyMsg: 'No messages yet. Say hi 👋',
+  loadingMessages: 'Loading messages…',
     placeholderTitle: 'Pick a contact from the left',
     settingsTitle: '🔧 Settings',
     setTimeMode: 'Time format',
@@ -38176,6 +38219,7 @@ langWarningEn: 'Switching to English may leave some labels untranslated',
     msgPlaceholder: '輸入訊息...',
     sendBtn: '傳送',
     emptyMsg: '暫無訊息，打個招呼吧 👋',
+  loadingMessages: '正在載入訊息…',
     placeholderTitle: '請從左側選擇聯絡人',
     settingsTitle: '🔧 設定',
     setTimeMode: '時間顯示方式',
@@ -39638,6 +39682,7 @@ aboutCliConsoleBody:
     msgPlaceholder: '書文…',
     sendBtn: '送',
     emptyMsg: '無信，且問安 👋',
+  loadingMessages: '正在載入訊息…',
     placeholderTitle: '請自左擇一人',
     settingsTitle: '🔧 設',
     setFontSize: '字 之 大',
@@ -40145,6 +40190,7 @@ aboutCliConsoleBody:
     msgPlaceholder: '書 文…',
     sendBtn: '送',
     emptyMsg: '無 信，且 問 安 👋',
+  loadingMessages: '正在載入訊息…',
     placeholderTitle: '請 自 左 擇 一 人',
 
     settingsTitle: '🔧 設',
@@ -42136,17 +42182,27 @@ function formatFullTime(ts) {
     ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
 function formatRelative(ts) {
-  var diff = (Date.now() - ts) / 1000;
-  if (diff < 0) diff = 0;
+  /* ★ 修复相对时间反直觉：
+     ① 使用服务器时钟偏移 state.clockOffset 抵消本机时间不准；
+     ② "昨天"按自然日判断（而非固定 48 小时），避免前天凌晨显示"昨天"；
+     ③ 未来时间（时钟误差）统一显示"刚刚"，不出现负数或"昨天"。 */
+  var nowMs = Date.now() + (state.clockOffset || 0);
+  var diff = (nowMs - ts) / 1000;
   var en = state.lang === 'en';
   if (diff < 10) return en ? 'just now' : '刚刚';
   if (diff < 60) return Math.floor(diff) + (en ? 's ago' : '秒前');
   if (diff < 3600) return Math.floor(diff / 60) + (en ? 'm ago' : '分钟前');
   if (diff < 86400) return Math.floor(diff / 3600) + (en ? 'h ago' : '小时前');
-  if (diff < 172800) return en ? 'Yesterday' : '昨天';
-  if (diff < 2592000) return Math.floor(diff / 86400) + (en ? 'd ago' : '天前');
-  if (diff < 31536000) return Math.floor(diff / 2592000) + (en ? 'mo ago' : '个月前');
-  return Math.floor(diff / 31536000) + (en ? 'y ago' : '年前');
+  var d = new Date(ts);
+  var n = new Date(nowMs);
+  var dayStart = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+  var dayDiff = Math.round((dayStart(n) - dayStart(d)) / 86400000);
+  if (dayDiff === 1) return en ? 'Yesterday' : '昨天';
+  if (dayDiff === 2) return en ? '2 days ago' : '前天';
+  if (dayDiff >= 3 && dayDiff < 30) return dayDiff + (en ? 'd ago' : '天前');
+  if (dayDiff >= 30 && dayDiff < 365) return Math.floor(dayDiff / 30) + (en ? 'mo ago' : '个月前');
+  if (dayDiff >= 365) return Math.floor(dayDiff / 365) + (en ? 'y ago' : '年前');
+  return en ? 'just now' : '刚刚';
 }
 function formatDateLabel(ts) {
   var d = new Date(ts);
@@ -42716,9 +42772,11 @@ function renderOnlineUsers() {
     (function (el) {
       var openIt = function () {
         var uid = el.dataset.uid;
-        if (!uid || !state.users[uid]) return;
-        closeModalWithFade(modal);
-        setTimeout(function () { openProfile(uid); }, 220);
+        if (!uid) return;
+        /* ★ 修复「全部用户打不开名片」：先关闭当前弹窗再立即打开名片，
+           不依赖 state.users[uid]（系统用户或未加载用户同样可打开） */
+        try { modal.classList.remove('open'); } catch (e) {}
+        if (typeof openProfile === 'function') openProfile(uid);
       };
       el.addEventListener('click', openIt);
       el.addEventListener('keydown', function (ev) {
@@ -42764,7 +42822,7 @@ function renderFriendsModal() {
   var ac = document.getElementById('frAutoAccept');
   if (ac) { ac.checked = !!_friendSnap.autoAccept; ac.disabled = !enabled; }
   var nReq = (_friendSnap.requests || []).length;
-  ['frReqBadge','mobileFriendsBadge','friendReqDot','mobileFriendDot'].forEach(function(id){
+  ['frReqBadge','frReqBadge2','mobileFriendsBadge','friendReqDot','mobileFriendDot'].forEach(function(id){
     var d = document.getElementById(id);
     if (d) { if (enabled && nReq > 0) { d.style.display='block'; d.textContent = nReq > 99 ? '99+' : String(nReq); } else d.style.display='none'; }
   });
@@ -42778,8 +42836,18 @@ function renderFriendsModal() {
   if (!enabled) { box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:13px;">好友体系已关闭</div>'; return; }
   function _row(name, uid, sub, actions) {
     var d = document.createElement('div');
-    d.style.cssText='display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid rgba(128,128,128,.14);font-size:13px;';
-    d.innerHTML='<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escapeHtml(name)+'<div style="font-size:11px;color:var(--text-muted);">'+escapeHtml(sub)+'</div></span>';
+    d.style.cssText='display:flex;align-items:center;gap:8px;padding:9px 4px;border-bottom:1px solid rgba(128,128,128,.14);font-size:13px;';
+    /* ★ 修复排版：原来 <div> 嵌在 <span> 里（非法嵌套）导致错位，改为两行块级 */
+    var main = document.createElement('div');
+    main.style.cssText='flex:1;min-width:0;overflow:hidden;';
+    var nmEl = document.createElement('div');
+    nmEl.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35;';
+    nmEl.textContent = name;
+    var subEl = document.createElement('div');
+    subEl.style.cssText='font-size:11px;color:var(--text-muted);line-height:1.3;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    subEl.textContent = sub;
+    main.appendChild(nmEl); main.appendChild(subEl);
+    d.appendChild(main);
     for (var i=0;i<actions.length;i++) d.appendChild(actions[i]);
     box.appendChild(d);
   }
@@ -42812,7 +42880,7 @@ function renderFriendsModal() {
         _btn('删除',function(){if(confirm('删除好友？'))state.socket.emit('friend-remove',{uid:uid},function(){showToast('已删除');refreshSnap();});},'#f04')
       ]);
     });
-    if (!shown) box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;">暂无好友，去「全站用户」添加吧</div>';
+    if (!shown) box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:13px;">暂无好友<br><span style="font-size:12px;opacity:.8;">去「全部用户」添加好友吧</span></div>';
     return;
   }
   var all = [];
@@ -42852,6 +42920,11 @@ function renderFriendsModal() {
   if (ac) ac.onchange = function(){ state.socket.emit('friend-auto-accept',{enabled:ac.checked},function(){refreshSnap();}); };
   var sb = document.getElementById('sidebarFriendsBtn');
   if (sb) sb.addEventListener('click', function(e){ e.stopPropagation(); openFriendsModal(_frTab); });
+  /* ★ 全部用户（原在线用户界面）与好友界面分离 */
+  var _sub = document.getElementById('sidebarOnlineUsersBtn');
+  if (_sub) _sub.addEventListener('click', function(e){ e.stopPropagation(); openOnlineUsersModal(); });
+  var _sab = document.getElementById('sidebarAllUsersBtn');
+  if (_sab) _sab.addEventListener('click', function(e){ e.stopPropagation(); openOnlineUsersModal(); });
 })();
 
 (function initFriendSystemUI() {
@@ -42960,10 +43033,10 @@ function renderFriendsModal() {
   if (!modal) return;
 
   if (dom.onlineCount) {
+    /* ★ 在线用户与好友界面分离：顶栏"在线用户"回到原「全部用户」界面 */
     dom.onlineCount.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof openFriendsModal === 'function') openFriendsModal();
-      else openOnlineUsersModal();
+      openOnlineUsersModal();
     });
   }
 
@@ -43751,12 +43824,17 @@ function showConcurrentBanner(info) {
       (info.name ? '（' + info.name + '）' : '');
   }
 
+  /* ★ 动态定位到顶栏正下方，避免遮挡顶栏或聊天内容 */
+  try {
+    var _hdr = document.querySelector('.header');
+    if (_hdr) {
+      var _r = _hdr.getBoundingClientRect();
+      if (_r.height > 0) banner.style.top = (_r.bottom + 8) + 'px';
+    }
+  } catch (ePos) {}
   banner.classList.add('show');
-
-  if (_concurrentBannerTimer) clearTimeout(_concurrentBannerTimer);
-  _concurrentBannerTimer = setTimeout(function () {
-    banner.classList.remove('show');
-  }, 12000);
+  /* ★ 多设备登录提示常驻（仅用户手动关闭或连接断开时隐藏） */
+  if (_concurrentBannerTimer) { clearTimeout(_concurrentBannerTimer); _concurrentBannerTimer = null; }
 }
 
 function showConcurrentDetail() {
@@ -43809,10 +43887,6 @@ function showConcurrentDetail() {
   if (detailBtn) {
     detailBtn.addEventListener('click', function () {
       showConcurrentDetail();
-      if (_concurrentBannerTimer) clearTimeout(_concurrentBannerTimer);
-      _concurrentBannerTimer = setTimeout(function () {
-        banner.classList.remove('show');
-      }, 12000);
     });
   }
   if (closeBtn) {
@@ -44891,6 +44965,11 @@ function sendLocationMessage(lat, lng, acc, address) {
   }
 
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -44930,6 +45009,7 @@ function sendLocationMessage(lat, lng, acc, address) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 
   _locPushHistory({ name: _addr, lat: _lat, lng: _lng });
@@ -45995,6 +46075,7 @@ function _doSendMessageMeta(fileId, fileName, fileSize, fileType, dataUrl) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 
@@ -46008,6 +46089,11 @@ function sendSticker(dataUrl) {
   var targetId = state.currentTarget, type = state.currentType;
   if (!targetId) { showToast(t('toastPickContact')); return; }
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -46042,6 +46128,7 @@ function sendSticker(dataUrl) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 
@@ -46343,6 +46430,11 @@ function sendVoiceMessage(dataUrl, duration, mimeType, size) {
     if (g && g.muted && g.muted[state.myId]) { showToast(t('toastMutedByGroup')); return; }
   }
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -46378,6 +46470,7 @@ function sendVoiceMessage(dataUrl, duration, mimeType, size) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 function voiceWaveformBars(msgId, duration) {
@@ -49341,14 +49434,15 @@ function handleReport(msgId) {
 function showReportDialog(targetUserId, targetType, msgId, msgContent) {
   var targetUser = state.users[targetUserId];
   var targetName = targetUser ? targetUser.name : targetUserId;
+  /* ★ 举报理由改为卡片式（借鉴常见安全中心样式：图标 + 标题 + 说明） */
   var reasons = [
-    '垃圾信息 / 广告',
-    '辱骂 / 人身攻击',
-    '色情 / 低俗内容',
-    '违法违规内容',
-    '诈骗 / 虚假信息',
-    '侵犯隐私',
-    '其他'
+    { k: '垃圾信息 / 广告', ic: '📢', d: '发布广告、刷屏或引流内容' },
+    { k: '辱骂 / 人身攻击', ic: '⚔️', d: '辱骂他人、恶意人身攻击或挑衅' },
+    { k: '色情 / 低俗内容', ic: '🔞', d: '发布色情、低俗或令人不适的内容' },
+    { k: '违法违规内容', ic: '⚖️', d: '涉及违法或违反相关法律法规的内容' },
+    { k: '诈骗 / 虚假信息', ic: '💰', d: '骗取钱财、伪造身份或散布虚假信息' },
+    { k: '侵犯隐私', ic: '🔒', d: '未经同意公开他人隐私信息或肖像' },
+    { k: '其他', ic: '📝', d: '其他违反社区规范的行为' }
   ];
 
   var html = '<div style="padding:2px 0;">';
@@ -49366,14 +49460,22 @@ function showReportDialog(targetUserId, targetType, msgId, msgContent) {
 
   html += '<div style="font-size:13px;color:var(--text-secondary);' +
     'margin-bottom:8px;">请选择举报理由：</div>';
-  html += '<div id="reportReasons" style="display:flex;flex-direction:column;gap:6px;">';
+  html += '<div id="reportReasons" style="display:flex;flex-direction:column;gap:8px;">';
   for (var i = 0; i < reasons.length; i++) {
-    html += '<label style="display:flex;align-items:center;gap:8px;' +
-      'padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.03);' +
-      'cursor:pointer;font-size:14px;">' +
+    var _rr = reasons[i];
+    html += '<label class="report-reason-card" data-k="' + escapeHtml(_rr.k) + '"' +
+      ' style="display:flex;align-items:flex-start;gap:10px;' +
+      'padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.03);' +
+      'border:1px solid transparent;cursor:pointer;font-size:14px;' +
+      'transition:border-color .15s,background .15s;">' +
       '<input type="radio" name="reportReason" value="' +
-      escapeHtml(reasons[i]) + '"' + (i === 0 ? ' checked' : '') + '>' +
-      '<span>' + escapeHtml(reasons[i]) + '</span></label>';
+      escapeHtml(_rr.k) + '"' + (i === 0 ? ' checked' : '') +
+      ' style="margin-top:3px;flex:none;">' +
+      '<span style="flex:none;font-size:17px;line-height:1.2;">' + _rr.ic + '</span>' +
+      '<span style="flex:1;min-width:0;"><span style="display:block;font-weight:600;color:var(--text-primary);">' +
+      escapeHtml(_rr.k) + '</span>' +
+      '<span style="display:block;font-size:11.5px;color:var(--text-muted);margin-top:1px;line-height:1.4;">' +
+      escapeHtml(_rr.d) + '</span></span></label>';
   }
   html += '</div>';
 
@@ -49406,6 +49508,26 @@ function showReportDialog(targetUserId, targetType, msgId, msgContent) {
       detail: detail
     });
   }, { width: '440px', confirmText: '提交举报' });
+  /* ★ 举报理由卡片选中态联动 */
+  try {
+    setTimeout(function () {
+      var _cards = document.querySelectorAll('.report-reason-card');
+      for (var _ci = 0; _ci < _cards.length; _ci++) {
+        (function (card) {
+          var _r = card.querySelector('input[name="reportReason"]');
+          if (!_r) return;
+          function _sync() {
+            for (var _cj = 0; _cj < _cards.length; _cj++) {
+              var _rj = _cards[_cj].querySelector('input[name="reportReason"]');
+              _cards[_cj].classList.toggle('selected', !!( _rj && _rj.checked ));
+            }
+          }
+          _r.addEventListener('change', _sync);
+          card.addEventListener('click', function () { setTimeout(_sync, 0); });
+        })(_cards[_ci]);
+      }
+    }, 30);
+  } catch (eRC) {}
 }
 
 function fallbackCopy(text) {
@@ -49729,6 +49851,7 @@ function _renderContactsNow() {
     }
   }
   dom.privateList.innerHTML = privHtml;
+  try { if (typeof window._updateSafetyDot === 'function') window._updateSafetyDot(); } catch (eSD) {}
 
   var grpHtml = '';
   var gids = [];
@@ -50104,6 +50227,52 @@ function selectContact(id, type) {  /* ★ 会话打开异常诊断上报 */
   }
   state.currentTarget = id;
   state.currentType = type;
+  /* ★ 首屏加载中：先显示"正在加载消息…"，收到历史后再显示真实内容或"暂无消息" */
+  var _hkSel = (type === 'private' ? 'private_' : 'group_') + id;
+  if (!state._sessionLoading) state._sessionLoading = {};
+  state._sessionLoading[_hkSel] = true;
+  /* ★ 超时兜底：5 秒仍未收到历史 → 主动走 HTTPS 补拉并结束加载态，
+     避免隧道下 socket 丢包导致「一直显示正在加载 / 进群或私聊空白需全局刷新」 */
+  setTimeout(function () {
+    if (state.currentTarget !== id || state.currentType !== type) return;
+    if (state._sessionLoading && state._sessionLoading[_hkSel]) {
+      state._sessionLoading[_hkSel] = false;
+      renderMessages(true);
+    }
+    var _arr = (type === 'private') ? state.messages[id]
+      : ((state.groups[id] && state.groups[id].messages) || []);
+    /* ★ HTTPS 兜底补拉：带鉴权头，失败重试一次，收到数据后正确结束加载态并渲染 */
+    if (!Array.isArray(_arr) || !_arr.length) {
+      var _hk = (type === 'private' ? 'private_' : 'group_') + id;
+      var _url = '/api/history/session?targetId=' + encodeURIComponent(id) +
+                 '&type=' + encodeURIComponent(type);
+      var _hdr = {};
+      try { if (state.myId) _hdr['X-User-Id'] = state.myId; } catch (eH) {}
+      var _pull = function (attempt) {
+        fetch(_url, { credentials: 'same-origin', headers: _hdr })
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(r); })
+          .then(function (d) {
+            if (d && d.ok && Array.isArray(d.messages)) {
+              try {
+                _handleHistoryPayload(d);
+                if (state._sessionLoading && state._sessionLoading[_hk]) {
+                  state._sessionLoading[_hk] = false;
+                  renderMessages(true);
+                }
+              } catch (e2) {}
+            } else if (attempt < 2) {
+              setTimeout(function () { _pull(attempt + 1); }, 600);
+            } else {
+              console.warn('[history] HTTPS 兜底补拉失败:', d && d.error || '空响应');
+            }
+          }).catch(function () {
+            if (attempt < 2) setTimeout(function () { _pull(attempt + 1); }, 800);
+            else console.warn('[history] HTTPS 兜底补拉网络错误');
+          });
+      };
+      try { _pull(0); } catch (e3) {}
+    }
+  }, 5000);
   state.unread[id] = 0;
   delete state.mentions[id];
   state._cursorMissingCount = 0;
@@ -50606,7 +50775,13 @@ function _renderMessagesNow(opts) {
   else if (type === 'group' && state.groups[id] && state.groups[id].messages) msgs = state.groups[id].messages;
   var list = dom.messageList;
   if (!msgs || !msgs.length) {
-    list.innerHTML = '<div class="empty-msg">' + escapeHtml(t('emptyMsg')) + '</div>';
+    /* ★ 加载中显示"正在加载…"，确认无消息后才显示"暂无消息" */
+    var _hk0 = (type === 'private' ? 'private_' : 'group_') + id;
+    if (state._sessionLoading && state._sessionLoading[_hk0]) {
+      list.innerHTML = '<div class="empty-msg">' + escapeHtml(t('loadingMessages')) + '</div>';
+    } else {
+      list.innerHTML = '<div class="empty-msg">' + escapeHtml(t('emptyMsg')) + '</div>';
+    }
     dom.scrollBottomBtn.classList.remove('visible');
     return;
   }
@@ -50924,6 +51099,33 @@ function _renderMessagesNow(opts) {
         '<div style="padding:12px 18px;border-top:1px solid #eee;display:flex;align-items:center;' +
         'justify-content:space-between;font-size:12px;color:#888;">' +
         '<span>查看详情</span><span>›</span></div></div>';
+    } else if (msg.type === 'vote') {
+      /* ★ 群投票卡片：可在消息流中直接投票 */
+      var _vOpts = Array.isArray(msg.options) ? msg.options : [];
+      var _vRes = msg.results || {};
+      var _vVoters = Array.isArray(msg.voters) ? msg.voters : [];
+      var _vTotal = _vVoters.length;
+      var _vDid = _vVoters.indexOf(state.myId) !== -1;
+      content += '<div class="vote-card" data-vote-id="' + escapeHtml(msg.voteId || '') +
+        '" data-group-id="' + escapeHtml(msg.groupId || state.currentTarget || '') + '">' +
+        '<div class="vc-head">🗳️ ' + escapeHtml(msg.question || '群投票') + '</div>' +
+        '<div class="vc-meta">发起人：' + escapeHtml(msg.fromName || '群成员') + ' · 单选</div>' +
+        '<div class="vc-opts">';
+      for (var _vi = 0; _vi < _vOpts.length; _vi++) {
+        var _vo = _vOpts[_vi];
+        var _vc = parseInt(_vRes[_vo] || 0, 10) || 0;
+        var _vp = _vTotal > 0 ? Math.round(_vc / _vTotal * 100) : 0;
+        content += '<div class="vc-opt" data-vote-opt="' + escapeHtml(_vo) + '"' +
+          (_vDid ? ' style="cursor:default;"' : '') + '>' +
+          '<span style="position:absolute;left:0;top:0;bottom:0;width:' + _vp + '%;background:rgba(7,193,96,.16);border-radius:8px;"></span>' +
+          '<span style="position:relative;z-index:1;flex:1;">' + escapeHtml(_vo) + '</span>' +
+          '<span style="position:relative;z-index:1;" class="vc-pct">' + _vc + ' 票 · ' + _vp + '%</span>' +
+          '</div>';
+      }
+      content += '</div><div class="vc-foot"><span>共 ' + _vTotal + ' 人已投票</span>' +
+        (_vDid ? '<span>✅ 已投票</span>'
+               : '<button class="vc-btn" data-vote-cast="1">我要投票</button>') +
+        '</div></div>';
     } else if (msg.type === 'sticker') {
       content += '<img src="' + escapeHtml(msg.fileData) + '" class="sticker-preview" alt="' +
         escapeHtml(t('tagSticker')) + '">';
@@ -51044,17 +51246,21 @@ function _renderMessagesNow(opts) {
       content += _renderFilePlaceholder(msg, 'image', '🖼️',
         msg.fileName || '图片');
     } else if (!_src) {
-      content += '<div style="padding:10px;color:#fa5151;font-size:12px;' +
-        'border:1px dashed #fa5151;border-radius:8px;">图片数据已损坏或丢失</div>';
+      content += '<div class="file-lost-tip" data-fid="' + escapeHtml(msg.fileId || '') + '" style="padding:10px;color:#fa5151;font-size:12px;' +
+        'border:1px dashed #fa5151;border-radius:8px;display:flex;align-items:center;gap:8px;">图片数据已损坏或丢失' +
+        '<button class="file-lost-refresh" type="button" style="padding:2px 8px;border:1px solid #fa5151;border-radius:8px;background:transparent;color:#fa5151;cursor:pointer;font-size:11px;">刷新</button></div>';
     } else {
       content += '<img src="' + escapeHtml(_src) +
         '" class="image-preview" data-src="' + escapeHtml(_src) +
+        '" data-fid="' + escapeHtml(msg.fileId || '') +
         '" loading="lazy" alt="' + escapeHtml(t('imagePreviewAlt')) + '"' +
-        ' onerror="this.style.display=\'none\';' +
-        'var d=document.createElement(\'div\');' +
-        'd.style.cssText=\'padding:10px;color:#fa5151;font-size:12px;border:1px dashed #fa5151;border-radius:8px;\';' +
+        ' onerror="this.style.display=\'none\';var d=document.createElement(\'div\');' +
+        'd.className=\'file-lost-tip\';d.dataset.fid=this.dataset.fid||\'\';' +
+        'd.style.cssText=\'padding:10px;color:#fa5151;font-size:12px;border:1px dashed #fa5151;border-radius:8px;display:flex;align-items:center;gap:8px;\';' +
         'd.textContent=\'图片已失效或被清理\';' +
-        'this.parentNode.insertBefore(d,this);">';
+        'var b=document.createElement(\'button\');b.type=\'button\';b.className=\'file-lost-refresh\';' +
+        'b.textContent=\'刷新\';b.style.cssText=\'padding:2px 8px;border:1px solid #fa5151;border-radius:8px;background:transparent;color:#fa5151;cursor:pointer;font-size:11px;\';' +
+        'd.appendChild(b);this.parentNode.insertBefore(d,this);">';
     }
   } else if (ft.indexOf('video/') === 0) {
     if (_needLoad) {
@@ -52044,27 +52250,6 @@ function loadMoreHistory() {
   if (!targetId) return;
   var key = (type === 'private' ? 'private_' : 'group_') + targetId;
 
-  // ★ 新增：液态/磨砂玻璃性能提示拦截
-  if (state._glassWarnPending) return;
-  var _isGlass = document.documentElement.classList.contains('liquid-glass') || 
-                 document.documentElement.classList.contains('liquid-glass-enhanced') || 
-                 document.documentElement.classList.contains('frosted-glass');
-                 
-  if (_isGlass && !state._glassWarned) {
-    state._glassWarned = true;
-    state._glassWarnPending = true;
-    showConfirm('您当前开启了【液态/磨砂玻璃】特效。\n\n加载大量历史消息（特别是图片/视频）可能导致页面严重卡顿。\n\n建议前往设置关闭玻璃特效，是否继续加载？', {
-      icon: '⚠️', title: '性能提示', confirmText: '继续加载', cancelText: '取消'
-    }).then(function(ok) {
-      state._glassWarnPending = false;
-      if (ok) {
-        loadMoreHistory(); // 同意后递归调用自身跳过提示
-      } else {
-        state._glassWarned = false; // 取消则重置，下次再提示
-      }
-    });
-    return;
-  }
 
   if (state.historyHasMore[key] === false) return;
 
@@ -52153,7 +52338,8 @@ function updateScrollBtns() {
   var ch = list.clientHeight;
   dom.scrollUpBtn.classList.toggle('disabled', st <= 0);
   dom.scrollDownBtn.classList.toggle('disabled', st + ch >= sh - 2);
-  if (sh - st - ch < 20) dom.scrollBottomBtn.classList.remove('visible');
+  /* ★ 距底 >120px 才显示「跳到底部」按钮（主界面 / 移动端同一消息列表） */
+  if (sh - st - ch < 120) dom.scrollBottomBtn.classList.remove('visible');
   else dom.scrollBottomBtn.classList.add('visible');
 }
 function refreshMessageTimes() {
@@ -52277,6 +52463,20 @@ setInterval(function () {
 }, 1000);
 
 dom.messageList.addEventListener('scroll', updateScrollBtns);
+/* ★ 文件丢失提示的「刷新」按钮：重新加载 /api/file/<id> */
+dom.messageList.addEventListener('click', function (e) {
+  var btn = e.target && e.target.closest ? e.target.closest('.file-lost-refresh') : null;
+  if (!btn) return;
+  e.stopPropagation();
+  var tip = btn.closest('.file-lost-tip');
+  var fid = tip ? tip.getAttribute('data-fid') : '';
+  if (!fid) { showToast('缺少文件标识'); return; }
+  var im = document.createElement('img');
+  im.className = 'image-preview';
+  im.src = '/api/file/' + encodeURIComponent(fid) + '?t=' + Date.now();
+  im.onload = function () { if (tip && tip.parentNode) tip.parentNode.replaceChild(im, tip); };
+  im.onerror = function () { showToast('刷新失败，文件可能已被清理'); };
+});
 dom.scrollUpBtn.addEventListener('click', function () {
   dom.messageList.scrollTop = Math.max(0, dom.messageList.scrollTop - dom.messageList.clientHeight * 0.8);
 });
@@ -52339,6 +52539,11 @@ function sendMessage() {
   }
 
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -52429,6 +52634,7 @@ function sendMessage() {
       dom.msgInput.style.height = '40px';
     }
   } catch (e) {}
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 dom.sendBtn.addEventListener('click', sendMessage);
@@ -53280,6 +53486,8 @@ function doLogin() {
   socket.on('login-success', function (data) {
     loggedIn = true;
     try { if (typeof window.requestHistoryBulk === 'function') window.requestHistoryBulk(); } catch (eHB2) {}
+    /* ★ 登录后拉取安全中心未读数 */
+    setTimeout(function () { try { socket.emit('safety-notices-get', {}); } catch (eSN) {} }, 600);
     
     /* ★ 自愈修复：只要登录成功，强制清除跳过标记，并恢复自动登录开关 */
     try { sessionStorage.removeItem('skipAutoLogin'); } catch (e) {}
@@ -55314,6 +55522,37 @@ function setupSocketEvents(socket) {
     if (d && d.text) showToast('👥 ' + (d.groupName ? '[' + d.groupName + '] ' : '') + d.text);
   });
   /* ★ 安全中心卡片通知 */
+  /* ★ 安全中心：改为在「系统」用户会话中查看 */
+  window.openSafetyCenter = function () {
+    try {
+      if (!state.users['SYSTEM']) {
+        state.users['SYSTEM'] = { id: 'SYSTEM', name: '系统', online: true, isSystem: true, presence: 'online' };
+      }
+      if (typeof selectContact === 'function') selectContact('SYSTEM', 'private');
+      try { renderContacts(); } catch (e) {}
+    } catch (e) { showToast('无法打开系统通知'); }
+  };
+  socket.on('safety-notices-data', function (d) {
+    if (!d || !d.ok) return;
+    _updateSafetyDot();
+  });
+  /* ★ 安全中心红点：SYSTEM 会话中的未读通知数 */
+  window._updateSafetyDot = function () {
+    var dot = document.getElementById('safetyUnreadDot');
+    if (!dot) return;
+    var n = 0;
+    try { n = parseInt(state.unread['SYSTEM'] || 0, 10) || 0; } catch (e) {}
+    if (!n) {
+      try {
+        var arr = state.messages['SYSTEM'];
+        if (Array.isArray(arr)) n = arr.length;
+      } catch (e2) {}
+    }
+    if (n > 0) { dot.style.display='block'; dot.textContent = n > 99 ? '99+' : String(n); }
+    else dot.style.display='none';
+  };
+  var _scb = document.getElementById('safetyCenterBtn');
+  if (_scb) _scb.addEventListener('click', function (e) { e.stopPropagation(); openSafetyCenter(); });
   socket.on('safety-notice', function (card) {
     if (!card) return;
     try {
@@ -55334,12 +55573,13 @@ function setupSocketEvents(socket) {
       socket.on('friend-snapshot', function (s) {
         if (s) {
           /* ★ 防旧快照覆盖新开关状态 */
-          if (_friendSnap._ts && s._ts && Number(s._ts) < Number(_friendSnap._ts)) return;
+          /* ★ 容忍 5 秒时钟回拨，避免旧快照覆盖新状态 */
+          if (_friendSnap._ts && s._ts && Number(s._ts) + 5000 < Number(_friendSnap._ts)) return;
           _friendSnap = s;
           var c = document.getElementById('friendAutoAccept'); if (c) c.checked = !!s.autoAccept;
-          ['friendReqDot','mobileFriendDot'].forEach(function(id){
+          ['friendReqDot','mobileFriendDot','frReqBadge','frReqBadge2'].forEach(function(id){
             var d=document.getElementById(id);
-            if(d){ if((s.requests||[]).length>0){d.style.display='block';d.textContent=(s.requests||[]).length>99?'99+':String((s.requests||[]).length);} else d.style.display='none'; }
+            if(d){ if(s.enabled!==false&&(s.requests||[]).length>0){d.style.display='block';d.textContent=(s.requests||[]).length>99?'99+':String((s.requests||[]).length);} else d.style.display='none'; }
           });
           renderReqList();
           if (typeof renderOnlineUsers === 'function') renderOnlineUsers();
@@ -55633,6 +55873,8 @@ function _handleHistoryPayload(payload) {
     state.historyHasMore[_hk] = (payload.hasMore === true) ||
       (arr.length >= CLIENT_HISTORY_PAGE);
     state.historyLoading[_hk] = false;
+    if (!state._sessionLoading) state._sessionLoading = {};
+    state._sessionLoading[_hk] = false; /* ★ 历史到齐：切换"正在加载"→真实内容/暂无消息 */
     delete _histRetry[_hk]; /* ★ 已收到历史，取消重试 */
     /* ★ 实验性缓存：服务端返回空历史时，先用本地缓存渲染（避免进入空白） */
     if (!arr.length && _uiCacheEnabled()) {
@@ -55715,25 +55957,32 @@ function _uiCacheWrite(key, msgs) {
     var o = JSON.parse(localStorage.getItem(_UI_CACHE_KEY) || '{}');
     if (!o || o.v !== _UI_CACHE_VER) { o = { v: _UI_CACHE_VER, d: {} }; }
     /* 精简缓存：只保留渲染必需字段，控制体积（单会话最多 60 条） */
-    o.d[key] = (msgs || []).slice(-60).map(function (m) {
+    /* ★ 优化：保留全类型消息字段，按会话裁剪，配额不足时逐级压缩 */
+    function _mapMsg(m) {
       return { msgId: m.msgId, from: m.from, fromName: m.fromName, content: m.content,
-        type: m.type, time: m.time, ts: m.ts, fileId: m.fileId, duration: m.duration,
+        type: m.type, time: m.time, ts: m.ts, fileId: m.fileId, fileName: m.fileName,
+        fileData: (m.type === 'sticker' && m.fileData) ? m.fileData : undefined,
+        duration: m.duration, safetyKind: m.safetyKind, title: m.title,
+        subtitle: m.subtitle, body: m.body, voteId: m.voteId, question: m.question,
+        options: m.options, results: m.results, voters: m.voters,
         recalled: m.recalled, recalledByName: m.recalledByName, mention: m.mention,
-        readUsers: m.readUsers };
-    });
+        isSystemNotice: m.isSystemNotice, readUsers: m.readUsers };
+    }
+    o.d[key] = (msgs || []).slice(-60).map(_mapMsg);
     var ks = Object.keys(o.d);
     if (ks.length > 40) delete o.d[ks[0]];
-    var _s = JSON.stringify(o);
-    try { localStorage.setItem(_UI_CACHE_KEY, _s); }
-    catch (eQ) {
-      /* 配额不足：逐步淘汰最老会话直到写成功 */
-      var _ks2 = Object.keys(o.d);
-      while (_ks2.length > 1) {
-        delete o.d[_ks2.shift()];
-        try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(o)); return; } catch (e2) {}
+    try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(o)); return; } catch (eQ) {
+      /* 配额不足：缩减每会话条数与会话数后重试 */
+      for (var _lim = 30; _lim >= 10; _lim -= 10) {
+        var _trim = { v: _UI_CACHE_VER, d: {} };
+        for (var _ki = 0; _ki < Math.min(ks.length, 15); _ki++) {
+          _trim.d[ks[_ki]] = (o.d[ks[_ki]] || []).slice(-_lim);
+        }
+        try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(_trim)); return; } catch (eQ2) {}
       }
-      localStorage.removeItem(_UI_CACHE_KEY);
+      try { localStorage.removeItem(_UI_CACHE_KEY); } catch (eQ3) {}
     }
+    return;
   } catch (e) {}
 }
 function _uiCacheClear() { try { localStorage.removeItem(_UI_CACHE_KEY); } catch (e) {} }
@@ -55890,6 +56139,12 @@ socket.on('history-more', function (payload) {
       });
     }
   });
+
+  /* ★ 全量历史到齐：清空首屏加载态，防止一直显示「正在加载消息…」 */
+  try {
+    if (state._sessionLoading) state._sessionLoading = {};
+    if (state.currentTarget) renderMessages(true);
+  } catch (eSL) {}
   socket.on('private-message', function (data) {
     var fromId = data.from;
     var _isWxPayNotice = !!data.isWxPayNotice;
@@ -56227,9 +56482,9 @@ socket.on('history-more', function (payload) {
           var _m = {};
           var _src = g.muted || {};
           for (var _k in _src) if (Object.prototype.hasOwnProperty.call(_src,_k)) _m[_k]=_src[_k];
-          if (g.id === 'global_chat' && _m[state.myId] === undefined) _m[state.myId] = true;
+          /* ★ 修复：全站聊天默认免打扰只标记会话免打扰，不写入 g.muted（否则误判为被禁言） */
           return _m;
-        })(), /* ★ 全站共同聊天默认免打扰 */
+        })(),
         allMuted: !!g.allMuted,
         files: g.files || [],
         albums: g.albums || [],
@@ -56240,6 +56495,16 @@ socket.on('history-more', function (payload) {
         disbandedByName: g.disbandedByName || '',
         messages: old && old.messages ? old.messages : []
       };
+      /* ★ 全站共同聊天默认免打扰（独立于群禁言状态） */
+      /* ★ 全站共同聊天默认免打扰：使用统一的 muted_chats 持久化，用户手动切换后不再重置 */
+      if (g.id === 'global_chat') {
+        var _savedMuted = {};
+        try { _savedMuted = JSON.parse(localStorage.getItem('muted_chats') || '{}') || {}; } catch (e) {}
+        if (state.mutedChats['group_global_chat'] === undefined) {
+          state.mutedChats['group_global_chat'] = (_savedMuted['group_global_chat'] === undefined)
+            ? true : !!_savedMuted['group_global_chat'];
+        }
+      }
     }
     state.groups = ng;
     renderContacts();
@@ -56593,6 +56858,42 @@ socket.on('history-more', function (payload) {
       g.votes = d.votes || [];
       if (dom.qqVoteModal.classList.contains('open')) renderQQVotes();
     }
+    /* ★ 同步刷新消息流中的投票卡片（含票数/百分比/已投票态） */
+    try { if (state.currentTarget) renderMessages(true); } catch (eRV) {}
+    /* ★ 同步刷新消息流中的投票卡片 */
+    try {
+      var _vs = (d && d.votes) || [];
+      var _cards = document.querySelectorAll('.vote-card');
+      for (var _ci = 0; _ci < _cards.length; _ci++) {
+        var _card = _cards[_ci];
+        var _vid = _card.getAttribute('data-vote-id');
+        if (!_vid) continue;
+        var _v = null;
+        for (var _vi = 0; _vi < _vs.length; _vi++) if (_vs[_vi] && _vs[_vi].voteId === _vid) { _v = _vs[_vi]; break; }
+        if (!_v) continue;
+        var _opts = _card.querySelectorAll('[data-vote-opt]');
+        var _total = Array.isArray(_v.voters) ? _v.voters.length : 0;
+        var _did = Array.isArray(_v.voters) && _v.voters.indexOf(state.myId) !== -1;
+        for (var _oi = 0; _oi < _opts.length; _oi++) {
+          var _oe = _opts[_oi];
+          var _on = _oe.getAttribute('data-vote-opt');
+          var _oc = parseInt((_v.results || {})[_on] || 0, 10) || 0;
+          var _op = _total > 0 ? Math.round(_oc / _total * 100) : 0;
+          var _pct = _oe.querySelector('.vc-pct');
+          if (_pct) _pct.textContent = _oc + ' 票 · ' + _op + '%';
+          var _bar = _oe.querySelector('span[style*="width"]');
+          if (_bar) _bar.style.width = _op + '%';
+          if (_did) _oe.style.cursor = 'default';
+        }
+        var _ft = _card.querySelector('.vc-foot');
+        if (_ft) {
+          var _left = _ft.querySelector('span');
+          if (_left) _left.textContent = '共 ' + _total + ' 人已投票';
+          var _btn = _ft.querySelector('.vc-btn');
+          if (_did) { if (_btn) _btn.remove(); var _ok = document.createElement('span'); _ok.textContent = '✅ 已投票'; _ft.appendChild(_ok); }
+        }
+      }
+    } catch (eVC) {}
   });
   socket.on('reconnect-overlay-config', function (d) {
     if (!d) return;
@@ -57178,9 +57479,13 @@ socket.on('history-more', function (payload) {
     state._netLatency = rtt;
 
     if (!state.netStats) {
-      state.netStats = { samples: [], min: 0, max: 0, avg: 0, count: 0, reconnects: 0 };
+      state.netStats = { samples: [], min: 0, max: 0, avg: 0, count: 0, reconnects: 0, sent: 0, recv: 0, loss: 0 };
     }
     var _ns = state.netStats;
+    /* ★ 丢包率：发出探测数 vs 收到响应数 */
+    _ns.recv = (_ns.recv || 0) + 1;
+    _ns.sent = Math.max(_ns.sent || 0, _ns.recv);
+    _ns.loss = _ns.sent > 0 ? Math.round(((_ns.sent - _ns.recv) / _ns.sent) * 1000) / 10 : 0;
     if (!Array.isArray(_ns.samples)) _ns.samples = [];
     _ns.samples.push(rtt);
     if (_ns.samples.length > 60) _ns.samples.shift();
@@ -59222,10 +59527,10 @@ dom.adminModal.addEventListener('click', function (e) {
   if(cb)cb.addEventListener('change',function(){
     try{localStorage.setItem('set_cacheHistory',cb.checked?'1':'0');}catch(e){}
     if(!cb.checked){try{_uiCacheClear();}catch(e){}}
-    showToast(cb.checked?'🧪 本地记录缓存已开启（实验性）':'已关闭并清除本地缓存');
+    showToast(cb.checked?'🧪 浏览器聊天记录缓存已开启（实验性）':'已关闭并清空本地聊天记录与界面缓存');
   });
   if(clr)clr.addEventListener('click',function(){
-    try{_uiCacheClear();showToast('本地缓存已清除');}catch(e){}
+    try{_uiCacheClear();showToast('已清空本地聊天记录与界面缓存');}catch(e){}
   });
 })();
 if (dom.adminGlobalAnnounceBtn) {
@@ -59482,7 +59787,7 @@ function renderAdminPanel() {
       '<option value="' + escapeHtml(t('verifyPreset4')) + '">' + escapeHtml(t('verifyPreset4')) + '</option>' +
       '<option value="' + escapeHtml(t('verifyPreset5')) + '">' + escapeHtml(t('verifyPreset5')) + '</option>' +
       '<option value="' + escapeHtml(t('verifyPreset6')) + '">' + escapeHtml(t('verifyPreset6')) + '</option>' +
-      '</select>';
+    '</select>';
     var verifyBtns =
       '<button class="btn-setvip" data-uid="' + uid + '" data-action="setverify"' +
         ' style="background:#1e88e5;color:#fff;">' + t('verifySetBtn') + '</button>' +
@@ -59756,9 +60061,14 @@ function renderQQFiles() {
     var item = document.createElement('div');
     item.className = 'qq-file-item';
     var up = state.users[f.uploader] ? state.users[f.uploader].name : f.uploader;
-    item.innerHTML = '<span class="file-name">' + escapeHtml(f.fileName) + ' (' + formatFileSize(f.fileSize) + ') - ' + escapeHtml(up) + '</span>' +
+    var _canDel = (f.uploader === state.myId || g.owner === state.myId || state.isAdmin);
+    var _uName = (f.uploader === state.myId) ? '<span class="uploader-name" data-uid="' + escapeHtml(f.uploader) + '" style="color:var(--accent);cursor:pointer;text-decoration:underline;">' + escapeHtml(up) + '</span>' : escapeHtml(up);
+    item.innerHTML = '<span class="file-name">' + escapeHtml(f.fileName) + ' (' + formatFileSize(f.fileSize) + ') - ' + _uName + '</span>' +
       '<button class="download-btn" data-idx="' + i + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;">' +
-        escapeHtml(t('btnDownload')) + '</button>';
+      escapeHtml(t('btnDownload')) + '</button>' +
+      (_canDel ? '<button class="file-del-btn" data-idx="' + i + '" style="background:#fa5151;color:#fff;border:none;padding:2px 10px;border-radius:10px;cursor:pointer;margin-left:6px;">🗑️</button>' : '');
+
+
     list.appendChild(item);
   }
   var btns = list.querySelectorAll('.download-btn');
@@ -59771,7 +60081,20 @@ function renderQQFiles() {
       });
     })(btns[b]);
   }
+  var delBtns = list.querySelectorAll('.file-del-btn');
+  for (var d = 0; d < delBtns.length; d++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = parseInt(btn.dataset.idx, 10);
+        var ff = files[idx];
+        if (!confirm('删除该文件？')) return;
+        state.socket.emit('qq-file-delete', { groupId: state.currentTarget, fileName: ff.fileName });
+      });
+    })(delBtns[d]);
+  }
 }
+
+
 dom.qqAlbumBtn.addEventListener('click', function () {
   if (state.currentType !== 'group') { showToast(t('toastGroupOnly')); return; }
   dom.qqAlbumModal.classList.add('open');
@@ -59821,10 +60144,15 @@ function renderQQAlbum() {
     var item = document.createElement('div');
     item.className = 'qq-album-item';
     var up = state.users[a.uploader] ? state.users[a.uploader].name : a.uploader;
-    item.innerHTML = '<span class="album-name">' + escapeHtml(a.fileName) + ' - ' + escapeHtml(up) + '</span>' +
+    var _canDel = (a.uploader === state.myId || g.owner === state.myId || state.isAdmin);
+    var _uName = (a.uploader === state.myId) ? '<span class="uploader-name" data-uid="' + escapeHtml(a.uploader) + '" style="color:var(--accent);cursor:pointer;text-decoration:underline;">' + escapeHtml(up) + '</span>' : escapeHtml(up);
+    item.innerHTML = '<span class="album-name">' + escapeHtml(a.fileName) + ' - ' + _uName + '</span>' +
       '<button class="preview-btn" data-idx="' + i + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;">' +
-        escapeHtml(t('btnPreview')) + '</button>';
-    list.appendChild(item);
+      escapeHtml(t('btnPreview')) + '</button>' +
+      (_canDel ? '<button class="album-del-btn" data-idx="' + i + '" style="background:#fa5151;color:#fff;border:none;padding:2px 10px;border-radius:10px;cursor:pointer;margin-left:6px;">🗑️</button>' : '');
+
+
+
   }
   var btns = list.querySelectorAll('.preview-btn');
   for (var b = 0; b < btns.length; b++) {
@@ -59835,11 +60163,27 @@ function renderQQAlbum() {
       });
     })(btns[b]);
   }
+  var albDelBtns = list.querySelectorAll('.album-del-btn');
+  for (var d = 0; d < albDelBtns.length; d++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = parseInt(btn.dataset.idx, 10);
+        var aa = arr[idx];
+        if (!confirm('删除该图片？')) return;
+        state.socket.emit('qq-album-delete', { groupId: state.currentTarget, fileName: aa.fileName });
+      });
+    })(albDelBtns[d]);
+  }
 }
+
+
 dom.qqVoteBtn.addEventListener('click', function () {
   if (state.currentType !== 'group') { showToast(t('toastGroupOnly')); return; }
   dom.qqVoteModal.classList.add('open');
   renderQQVotes();
+  /* ★ 打开投票弹窗时主动补拉群数据，避免投票列表/卡片延迟或空白 */
+  try { if (state.socket && state.socket.connected) state.socket.emit('get-groups', {}); } catch (e) {}
+  setTimeout(function () { try { renderQQVotes(); } catch (e2) {} }, 400);
 });
 dom.closeQQVoteModal.addEventListener('click', function () { dom.qqVoteModal.classList.remove('open'); });
 dom.qqVoteModal.addEventListener('click', function (e) {
@@ -59889,13 +60233,16 @@ function renderQQVotes() {
   }
   for (var i = 0; i < votes.length; i++) {
     var v = votes[i];
+    var v = votes[i];
     var item = document.createElement('div');
     item.className = 'qq-vote-item';
     var creator = state.users[v.creator] ? state.users[v.creator].name : v.creator;
     var total = 0;
     for (var o in v.results) if (v.results.hasOwnProperty(o)) total += v.results[o];
+    var _canDel = (v.creator === state.myId || g.owner === state.myId || state.isAdmin);
+    var _creatorHtml = (v.creator === state.myId) ? '<span class="uploader-name" data-uid="' + escapeHtml(v.creator) + '" style="color:var(--accent);cursor:pointer;text-decoration:underline;">' + escapeHtml(creator) + '</span>' : escapeHtml(creator);
     var html = '<div class="vote-question" style="width:100%;"><strong>' + escapeHtml(v.question) + '</strong>' +
-      escapeHtml(t('qqVoteCreatorPre')) + escapeHtml(creator) + escapeHtml(t('qqVoteCreatorSuf')) + '</div>';
+      escapeHtml(t('qqVoteCreatorPre')) + _creatorHtml + escapeHtml(t('qqVoteCreatorSuf')) + '</div>';
     html += '<div style="font-size:13px;width:100%;">';
     for (var j = 0; j < v.options.length; j++) {
       var opt = v.options[j];
@@ -59910,9 +60257,11 @@ function renderQQVotes() {
       for (var kk = 0; kk < v.options.length; kk++) {
         html += '<option value="' + escapeHtml(v.options[kk]) + '">' + escapeHtml(v.options[kk]) + '</option>';
       }
-      html += '</select><button class="vote-submit" data-vid="' + v.voteId + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;margin-left:4px;">' +
-        escapeHtml(t('btnVote')) + '</button></div>';
-    } else if (hasVoted) {
+      html += '</select><button class="vote-submit" data-vid="' + v.voteId + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;">' +
+        escapeHtml(t('btnVote')) + '</button>' +
+        (_canDel ? '<button class="vote-del-btn" data-vid="' + v.voteId + '" style="background:#fa5151;color:#fff;border:none;padding:2px 10px;border-radius:10px;cursor:pointer;margin-left:6px;">🗑️</button>' : '') +
+        '</div>';
+    } else {
       html += '<div style="color:var(--text-muted);font-size:12px;">' +
         escapeHtml(t('qqVoteDone')) + '</div>';
     }
@@ -59932,6 +60281,33 @@ function renderQQVotes() {
         });
       });
     })(submitBtns[s]);
+  }
+  var delBtns = list.querySelectorAll('.vote-del-btn');
+  for (var d = 0; d < delBtns.length; d++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        var vid = btn.dataset.vid;
+        if (!confirm('删除该投票？')) return;
+        state.socket.emit('qq-vote-delete', { groupId: state.currentTarget, voteId: vid });
+      });
+    })(delBtns[d]);
+  }
+  /* ★ 群文件/相册/投票上传者名字点击打开名片 */
+  if (!window.__qqUploaderNameBound) {
+    window.__qqUploaderNameBound = true;
+    var _boxes = [dom.qqFileList, dom.qqAlbumList, dom.qqVoteList];
+    for (var _bi = 0; _bi < _boxes.length; _bi++) {
+      if (!_boxes[_bi]) continue;
+      (function (box) {
+        box.addEventListener('click', function (e) {
+          var el = e.target && e.target.closest ? e.target.closest('.uploader-name') : null;
+          if (!el) return;
+          e.stopPropagation();
+          var uid = el.getAttribute('data-uid');
+          if (uid && typeof openProfile === 'function') openProfile(uid);
+        });
+      })(_boxes[_bi]);
+    }
   }
 }
 
@@ -60993,12 +61369,18 @@ if (dom.setLanguage) {
   dom.setLanguage.addEventListener('change', function () {
     state.lang = dom.setLanguage.value;
     try { localStorage.setItem('lang', state.lang); } catch (e) {}
+    /* ★ 服务端按语言下发语言包：写 cookie 后刷新以获取对应语言包 */
+    try { document.cookie = 'gwLang=' + encodeURIComponent(state.lang) + ';path=/;max-age=' + (365*86400); } catch (e2) {}
     applyLang();
     var _langName = '简体中文';
     if (state.lang === 'en') _langName = 'English';
     else if (state.lang === 'zh-TW') _langName = '繁體中文';
     else if (state.lang === 'zh-wenyan') _langName = '文言文';
     showToast(t('toastLangChanged') + ' · ' + _langName);
+    /* ★ 服务端仅下发当前语言包：写 cookie 后短暂延迟刷新，加载对应语言包 */
+    setTimeout(function () {
+      try { location.reload(); } catch (e3) {}
+    }, 600);
   });
 }
 
@@ -63124,6 +63506,8 @@ if (state.acrylicSecondary) {
       renderNetworkStatus();
       return;
     }
+    /* ★ 丢包率统计：记录发出的探测数 */
+    state._netSent = (state._netSent || 0) + 1;
     try {
       state.socket.emit('net-ping', { t: Date.now() });
     } catch (e) {}
@@ -64314,6 +64698,40 @@ function showMsgMenuTagPicker(msgId, curTag) {
   }, { width: '380px', confirmText: t('btnSave') });
 }
 
+(function initFeatureSettings() {
+  var btn = document.getElementById('openFeatureSettingsBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var items = [
+      ['🎛️ 界面动效', 'setMotionLevel'],
+      ['⚡ 性能模式', 'setPerfMode'],
+      ['🔔 显示网络状态', 'setShowNetworkStatus'],
+      ['📅 相对时间', 'setContactTimeFormat'],
+      ['👥 好友体系', 'friendAutoAccept'],
+      ['🛡️ 安全中心', 'safetyCenterBtn']
+    ];
+    var html = '<div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">';
+    for (var i = 0; i < items.length; i++) {
+      html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px;background:var(--bg-input);border-radius:8px;">' +
+        '<span>' + items[i][0] + '</span>' +
+        '<button type="button" data-go="' + items[i][1] + '" style="padding:3px 10px;border:1px solid var(--border-input);border-radius:8px;background:transparent;color:var(--text-primary);font-size:12px;cursor:pointer;">前往</button></div>';
+    }
+    html += '</div>';
+    showModal('⚙️ 功能设置', html, null, { width: '420px', confirmText: '关闭' });
+    setTimeout(function () {
+      var bs = document.querySelectorAll('[data-go]');
+      for (var b = 0; b < bs.length; b++) (function (el) {
+        el.addEventListener('click', function () {
+          var id = el.getAttribute('data-go');
+          var t = document.getElementById(id);
+          if (t) { try { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {} }
+          showToast('已定位到「' + id + '」设置项');
+        });
+      })(bs[b]);
+    }, 50);
+  });
+})();
+
 (function initGlobalSearch() {
   var panel = document.createElement('div');
   panel.className = 'global-search-panel';
@@ -64321,6 +64739,12 @@ function showMsgMenuTagPicker(msgId, curTag) {
   panel.innerHTML =
     '<div class="global-search-box">' +
       '<div class="global-search-input-wrap">' +
+        '      <select id="globalSearchScope" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-input);background:var(--bg-input);color:var(--text-primary);font-size:13px;font-family:inherit;margin-right:8px;">' +
+        '      <option value="all">' + (state.lang === 'en' ? 'All' : '全部') + '</option>' +
+        '      <option value="private">' + (state.lang === 'en' ? 'Private chats' : '私聊') + '</option>' +
+        '      <option value="group">' + (state.lang === 'en' ? 'Group chats' : '群聊') + '</option>' +
+        '      <option value="msg">' + (state.lang === 'en' ? 'Messages' : '消息') + '</option>' +
+        '      </select>' +
         '<span style="font-size:16px;opacity:.55;">🔎</span>' +
         '<input type="text" class="global-search-input" ' +
           'id="globalSearchInput" ' +
@@ -64357,7 +64781,9 @@ function showMsgMenuTagPicker(msgId, curTag) {
         (state.lang === 'en' ? 'Not connected' : '未连接') + '</div>';
       return;
     }
-    state.socket.emit('global-search', { q: q, limit: 60 });
+    var scopeEl = document.getElementById('globalSearchScope');
+    var scope = scopeEl ? scopeEl.value : 'all';
+    state.socket.emit('global-search', { q: q, limit: 60, scope: scope });
   }
 
   inp.addEventListener('input', function () {
@@ -64501,9 +64927,15 @@ function showMsgMenuTagPicker(msgId, curTag) {
         if (arr[i].msgId === msgId) { idx = i; break; }
       }
       if (idx === -1) idx = arr.length - 1;
-      var start = Math.max(0, idx - 15);
-      var end = Math.min(arr.length, start + 30);
-      var slice = arr.slice(start, end);
+      var exportAll = confirm(state.lang === 'en' ? 'Export all messages in this chat?' : '导出本会话全部消息？（取消将仅导出最近 50 条）');
+
+      var slice;
+      if (exportAll) {
+        slice = arr;
+      } else {
+        var start = Math.max(0, arr.length - 50);
+        slice = arr.slice(start);
+      }
       var chatName = state.currentType === 'private'
         ? ((state.users[state.currentTarget] &&
             state.users[state.currentTarget].name) || '会话')
@@ -65250,7 +65682,7 @@ function openRedpacketSender() {
       for (var i = 0; i < mem.length; i++) {
         var mu = state.users[mem[i]];
         if (mu && mu.id !== state.myId) {
-          html += '<option value="' + mu.id + '">' + escapeHtml(mu.name) + '</option>';
+        html += '<option value="' + mu.id + '">' + escapeHtml(mu.name) + '</option>';
         }
       }
       rpTargetSelect.innerHTML = html;
@@ -66577,6 +67009,41 @@ dom.messageList.addEventListener('click', function (e) {
   if (mid) toggleStar(mid);
 }, true);
 
+
+/* ★ 群投票卡片：点击选项直接投票 */
+dom.messageList.addEventListener('click', function (e) {
+  var t0 = e.target;
+  if (!t0 || !t0.closest) return;
+  var card = t0.closest('.vote-card');
+  if (!card) return;
+  e.stopPropagation();
+  e.preventDefault();
+  var vid = card.getAttribute('data-vote-id');
+  var gid = card.getAttribute('data-group-id');
+  if (!vid || !gid) return;
+  if (!state.socket || !state.socket.connected) { showToast('网络未连接'); return; }
+  var optEl = t0.closest('[data-vote-opt]');
+  if (optEl) {
+    var opt = optEl.getAttribute('data-vote-opt');
+    if (!opt) return;
+    if (card.querySelector('.vc-foot .vc-btn') === null) { showToast('你已投过票'); return; }
+    /* ★ 乐观更新本地群投票缓存与卡片，避免等回包期间状态不一致 */
+    try {
+      var _g = state.groups[gid];
+      var _vs = (_g && _g.votes) || [];
+      for (var _vi = 0; _vi < _vs.length; _vi++) {
+        if (_vs[_vi] && _vs[_vi].voteId === vid) {
+          _vs[_vi].results[opt] = (_vs[_vi].results[opt] || 0) + 1;
+          _vs[_vi].voters.push(state.myId);
+          break;
+        }
+      }
+      if (typeof renderMessages === 'function') renderMessages(true);
+    } catch (eOpt) {}
+    state.socket.emit('qq-vote-submit', { groupId: gid, voteId: vid, option: opt });
+    showToast('已投票：' + opt);
+  }
+}, true);
 dom.messageList.addEventListener('click', function (e) {
   var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
   if (!a) return;
@@ -70028,16 +70495,6 @@ function teardownQualityMonitor() {
   c._callQualityText = '';
 }
 
-function tryRestartIce(reason) {
-  var c = state.call;
-  if (!c.active || !c.pc) return;
-  if (c.status !== 'active') return;
-  var now = Date.now();
-  if (now - (c.lastIceRestartAt || 0) < 30000) return;
-  c.lastIceRestartAt = now;
-  console.log('[Call] ICE restart:', reason);
-  makeCallOffer(true);
-}
 
 window.addEventListener('online', function () {
   if (state.call.active && state.call.status === 'active') {
@@ -73293,6 +73750,7 @@ function _netDetailRefresh() {
   var stats = state.netStats || { samples: [], min: 0, max: 0, avg: 0, count: 0, reconnects: 0 };
   setText('nd-mma', stats.min + ' / ' + stats.max + ' / ' + stats.avg + ' ms');
   setText('nd-count', String(stats.count || 0));
+  setText('nd-loss', (stats.loss || 0) + '%');
   setText('nd-reconnect', String(stats.reconnects || 0));
 
   var bars = '';
@@ -76550,404 +77008,7 @@ window.showWinAlert = showWinAlert;
   setTimeout(_bind, 3000);
 })();
 
-(function initToolkit() {
-  // 强行退出
-  window.__closeForceToolkit = function() {
-    var el = document.getElementById('__forceToolkitOverlay');
-    if (el && el.parentNode) el.parentNode.removeChild(el);
-  };
 
-  // 强行注入：完全重新生成独立的 DOM 树，不依赖页面原有内容
-  window.__openForceToolkit = function() {
-    window.__closeForceToolkit();
-
-    var el = document.createElement('div');
-    el.id = '__forceToolkitOverlay';
-    el.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483647;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;';
-    
-    var html = '';
-    html += '<div style="background:var(--bg-modal, #fff);width:100%;max-width:680px;height:100%;max-height:600px;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.4);overflow:hidden;position:relative;">';
-    
-    // 顶栏
-    html += '<div style="display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border-modal, #eee);flex-shrink:0;">';
-    html += '<span style="font-size:18px;font-weight:bold;color:var(--text-primary, #333);">🧰 小工具</span>';
-    html += '<div style="flex:1;"></div>';
-    html += '<button id="__ftkX" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text-muted, #999);">✕</button>';
-    html += '</div>';
-    
-    // Tab
-    html += '<div style="display:flex;gap:4px;padding:8px 12px;border-bottom:1px solid var(--border-modal, #eee);flex-shrink:0;">';
-    html += '<button class="__ftk-tab active" data-tab="calc" style="padding:6px 12px;border:none;border-radius:8px;background:var(--bg-surface-2, #f0f0f0);color:var(--text-primary, #333);cursor:pointer;font-weight:bold;">🔢 计算器</button>';
-    html += '<button class="__ftk-tab" data-tab="player" style="padding:6px 12px;border:none;border-radius:8px;background:transparent;color:var(--text-secondary, #666);cursor:pointer;">🎵 播放器</button>';
-    html += '<button class="__ftk-tab" data-tab="recorder" style="padding:6px 12px;border:none;border-radius:8px;background:transparent;color:var(--text-secondary, #666);cursor:pointer;">🎤 录音机</button>';
-    html += '<button class="__ftk-tab" data-tab="clock" style="padding:6px 12px;border:none;border-radius:8px;background:transparent;color:var(--text-secondary, #666);cursor:pointer;">⏰ 时钟</button>';
-    html += '</div>';
-    
-    // 内容区
-    html += '<div style="flex:1;overflow-y:auto;position:relative;">';
-    
-    // 1. 计算器面板
-    html += '<div class="__ftk-panel" data-panel="calc" style="display:flex;flex-direction:column;gap:10px;padding:16px;height:100%;box-sizing:border-box;">';
-    html += '<div id="__ftkCalcHist" style="height:40px;text-align:right;color:var(--text-muted, #999);font-size:13px;overflow:hidden;"></div>';
-    html += '<input id="__ftkCalcDisp" readonly style="width:100%;padding:12px;font-size:24px;text-align:right;border:1px solid var(--border-input, #ddd);border-radius:10px;background:var(--bg-input, #fff);color:var(--text-primary, #333);outline:none;box-sizing:border-box;">';
-    html += '<div id="__ftkCalcSci" style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;"></div>';
-    html += '<div id="__ftkCalcBasic" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;flex:1;"></div>';
-    html += '</div>';
-    
-    // 2. 播放器面板
-    html += '<div class="__ftk-panel" data-panel="player" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;height:100%;box-sizing:border-box;">';
-    html += '<div style="font-size:48px;">🎵</div>';
-    html += '<button id="__ftkPlayerPick" style="padding:10px 20px;border:none;border-radius:20px;background:var(--bg-btn-primary, #07c160);color:#fff;font-size:14px;cursor:pointer;">📂 选择本地音频</button>';
-    html += '<audio id="__ftkPlayerAudio" controls style="width:100%;max-width:400px;"></audio>';
-    html += '</div>';
-    
-    // 3. 录音机面板
-    html += '<div class="__ftk-panel" data-panel="recorder" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;height:100%;box-sizing:border-box;">';
-    html += '<div id="__ftkRecStatus" style="font-size:15px;color:var(--text-secondary, #666);">准备录音</div>';
-    html += '<div style="display:flex;gap:12px;">';
-    html += '<button id="__ftkRecStart" style="padding:10px 20px;border:none;border-radius:20px;background:var(--bg-btn-primary, #07c160);color:#fff;cursor:pointer;">⏺ 开始</button>';
-    html += '<button id="__ftkRecStop" disabled style="padding:10px 20px;border:none;border-radius:20px;background:var(--bg-btn-danger, #fa5151);color:#fff;cursor:pointer;opacity:0.5;">⏹ 停止</button>';
-    html += '</div>';
-    html += '<audio id="__ftkRecAudio" controls style="display:none;width:100%;max-width:400px;"></audio>';
-    html += '</div>';
-    
-    // 4. 高级日历时钟面板
-    html += '<div class="__ftk-panel" data-panel="clock" style="display:none;height:100%;box-sizing:border-box;padding:16px;overflow-y:auto;">';
-    html += '<div id="__ftkClockContainer" style="max-width:380px;margin:0 auto;"></div>';
-    html += '</div>';
-    
-    html += '</div>'; // 内容区结束
-    
-    // 底部强行退出按钮
-    html += '<div style="padding:12px 16px;border-top:1px solid var(--border-modal, #eee);flex-shrink:0;text-align:center;background:var(--bg-app, #fff);">';
-    html += '<button id="__ftkExit" style="width:100%;padding:12px;border:none;border-radius:12px;background:#fa5151;color:#fff;font-size:16px;font-weight:bold;cursor:pointer;box-shadow:0 4px 12px rgba(250,81,81,0.3);">🚪 强行退出小工具</button>';
-    html += '</div>';
-    
-    html += '</div>'; // 容器结束
-
-    el.innerHTML = html;
-    document.body.appendChild(el);
-    
-    // --- 绑定退出 ---
-    document.getElementById('__ftkX').onclick = window.__closeForceToolkit;
-    document.getElementById('__ftkExit').onclick = window.__closeForceToolkit;
-    
-    // --- Tab 切换 ---
-    var tabs = el.querySelectorAll('.__ftk-tab');
-    var panels = el.querySelectorAll('.__ftk-panel');
-    for (var i = 0; i < tabs.length; i++) {
-      (function(tab) {
-        tab.onclick = function() {
-          var t = tab.getAttribute('data-tab');
-          for (var j = 0; j < tabs.length; j++) {
-            tabs[j].classList.toggle('active', tabs[j] === tab);
-            tabs[j].style.background = (tabs[j] === tab) ? 'var(--bg-surface-2, #f0f0f0)' : 'transparent';
-            tabs[j].style.color = (tabs[j] === tab) ? 'var(--text-primary, #333)' : 'var(--text-secondary, #666)';
-            tabs[j].style.fontWeight = (tabs[j] === tab) ? 'bold' : 'normal';
-          }
-          for (var k = 0; k < panels.length; k++) {
-            var on = panels[k].getAttribute('data-panel') === t;
-            panels[k].style.display = on ? (t === 'calc' ? 'flex' : (t === 'clock' ? 'block' : 'flex')) : 'none';
-          }
-        };
-      })(tabs[i]);
-    }
-    
-    // ==========================================
-    // 1. 计算器（完美支持 1π、2(3) 等隐式乘号）
-    // ==========================================
-    var calcDisp = document.getElementById('__ftkCalcDisp');
-    var calcHist = document.getElementById('__ftkCalcHist');
-    var calcSci = document.getElementById('__ftkCalcSci');
-    var calcBasic = document.getElementById('__ftkCalcBasic');
-    var expr = '', ans = 0, useDeg = true, degBtn = null;
-    calcDisp.value = '0';
-    
-    function makeCalcBtn(txt, isSci) {
-      var b = document.createElement('button');
-      b.textContent = txt;
-      b.style.cssText = 'padding:' + (isSci ? '8px 0' : '12px 0') + ';border:none;border-radius:8px;font-size:' + (isSci ? '13px' : '18px') + ';font-family:inherit;cursor:pointer;background:var(--bg-surface-2, #f0f0f0);color:var(--text-primary, #333);';
-      if (txt === '=') { b.style.background = 'var(--bg-btn-primary, #07c160)'; b.style.color = '#fff'; }
-      if (txt === 'DEG' || txt === 'RAD') { b.style.color = 'var(--accent, #07c160)'; degBtn = b; }
-      b.onclick = function() {
-        var k = txt;
-        if (k === 'C') { expr = ''; calcDisp.value = '0'; return; }
-        if (k === '⌫') { expr = expr.slice(0, -1); calcDisp.value = expr || '0'; return; }
-        if (k === '±') { if(!expr)expr='-'; else if(expr.charAt(0)==='-')expr=expr.slice(1); else expr='-'+expr; calcDisp.value = expr||'0'; return; }
-        if (k === 'DEG') { useDeg = !useDeg; if(degBtn) degBtn.textContent = useDeg?'DEG':'RAD'; return; }
-        if (k === '=') {
-          var raw = String(expr || '').trim();
-          if (!raw) return;
-          try {
-            var implied = raw;
-            implied = implied.replace(/(\d)(?=[πe(√a-zA-Z])/g, '$1*');
-            implied = implied.replace(/(\))(?=[\dπe(√a-zA-Z])/g, '$1*');
-            implied = implied.replace(/(π|e)(?=[\dπe(√a-zA-Z])/g, '$1*');
-            
-            var safe = implied.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-')
-              .replace(/π/g, 'Math.PI').replace(/√/g, 'sqrt').replace(/\bANS\b/g, '__ans')
-              .replace(/\^/g, '**').replace(/%/g, '/100')
-              .replace(/(\d+(?:\.\d+)?)!/g, 'fact($1)')
-              .replace(/(^|[^a-zA-Z0-9_])e([^a-zA-Z0-9_]|$)/g, '$1Math.E$2');
-              
-            if (!/^[0-9+\-*/().,\sA-Za-z_]+$/.test(safe)) throw 0;
-            
-            var fn = new Function('sin','cos','tan','asin','acos','atan','log','ln','sqrt','fact','__ans','"use strict";return (' + safe + ');');
-            var r = fn(
-              function(x){return Math.sin(useDeg?x*Math.PI/180:x)},
-              function(x){return Math.cos(useDeg?x*Math.PI/180:x)},
-              function(x){return Math.tan(useDeg?x*Math.PI/180:x)},
-              function(x){var v=Math.asin(x);return useDeg?v*180/Math.PI:v},
-              function(x){var v=Math.acos(x);return useDeg?v*180/Math.PI:v},
-              function(x){var v=Math.atan(x);return useDeg?v*180/Math.PI:v},
-              function(x){return Math.log10(x)}, function(x){return Math.log(x)},
-              function(x){return Math.sqrt(x)},
-              function(n){ n=Number(n); if(n<0||n>170||n%1!==0) throw 0; var r=1; for(var i=2;i<=n;i++) r*=i; return r; },
-              ans
-            );
-            if (typeof r !== 'number' || !isFinite(r)) throw 0;
-            
-            var out = Math.round(r * 1e12) / 1e12;
-            ans = out;
-            if (calcHist) {
-              var it = document.createElement('div');
-              it.textContent = raw + ' = ' + out;
-              it.style.cssText = 'cursor:pointer;padding:1px 4px;';
-              it.onclick = function() { expr = raw; calcDisp.value = expr; };
-              calcHist.insertBefore(it, calcHist.firstChild);
-              if (calcHist.children.length > 6) calcHist.removeChild(calcHist.lastChild);
-            }
-            expr = String(out);
-            calcDisp.value = expr;
-          } catch (e) { calcDisp.value = '错误'; expr = ''; }
-          return;
-        }
-        if (expr.length > 200) expr = expr.slice(-200);
-        expr += k;
-        calcDisp.value = expr;
-      };
-      return b;
-    }
-    
-    var sciKeys = [['sin(','cos(','tan(','log(','ln('],['√(','^','!','e','ANS'],['asin(','acos(','atan(','DEG','π']];
-    var basicKeys = [['C','⌫','(',')'],['7','8','9','÷'],['4','5','6','×'],['1','2','3','−'],['0','.','%','+'],['±','ANS','π','=']];
-    for(var i=0;i<sciKeys.length;i++) for(var j=0;j<sciKeys[i].length;j++) calcSci.appendChild(makeCalcBtn(sciKeys[i][j],true));
-    for(var i=0;i<basicKeys.length;i++) for(var j=0;j<basicKeys[i].length;j++) calcBasic.appendChild(makeCalcBtn(basicKeys[i][j],false));
-    
-    // ==========================================
-    // 2. 播放器
-    // ==========================================
-    document.getElementById('__ftkPlayerPick').onclick = function() {
-      var inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'audio/*';
-      inp.onchange = function() {
-        var f = this.files[0]; if (!f) return;
-        var a = document.getElementById('__ftkPlayerAudio');
-        a.src = URL.createObjectURL(f);
-        a.play().catch(function(){});
-      };
-      inp.click();
-    };
-    
-    // ==========================================
-    // 3. 录音机
-    // ==========================================
-    var recStart = document.getElementById('__ftkRecStart');
-    var recStop = document.getElementById('__ftkRecStop');
-    var recAudio = document.getElementById('__ftkRecAudio');
-    var recStatus = document.getElementById('__ftkRecStatus');
-    var mediaRecorder = null, chunks = [], recStream = null;
-    
-    recStart.onclick = function() {
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream) {
-        recStream = stream;
-        try { mediaRecorder = new MediaRecorder(stream); } catch (e) { mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' }); }
-        chunks = [];
-        mediaRecorder.ondataavailable = function(e) { if (e.data && e.data.size > 0) chunks.push(e.data); };
-        mediaRecorder.onstop = function() {
-          var blob = new Blob(chunks, { type: 'audio/webm' });
-          recAudio.src = URL.createObjectURL(blob);
-          recAudio.style.display = 'block';
-          recStatus.textContent = '录音完成，可试听';
-          recStart.disabled = false; recStop.disabled = true; recStop.style.opacity = '0.5';
-          if (recStream) { recStream.getTracks().forEach(function(t){ t.stop(); }); recStream = null; }
-        };
-        mediaRecorder.start();
-        recStatus.textContent = '🎙️ 正在录音...';
-        recStart.disabled = true; recStop.disabled = false; recStop.style.opacity = '1'; recAudio.style.display = 'none';
-      }).catch(function() { recStatus.textContent = '❌ 无法访问麦克风'; });
-    };
-    
-    recStop.onclick = function() {
-      if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
-    };
-    
-    // ==========================================
-    // 4. 高级日历 & 专注时钟（强行内置）
-    // ==========================================
-    var clockContainer = document.getElementById('__ftkClockContainer');
-    var cHtml = '';
-    cHtml += '<style>';
-    cHtml += '.tc-container { background: #222; border-radius: 16px; width: 100%; margin: 0 auto; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }';
-    cHtml += '.tc-header { padding: 24px 24px 16px; position: relative; border-bottom: 1px solid rgba(255,255,255,0.05); }';
-    cHtml += '.tc-time { font-size: 46px; font-weight: 600; letter-spacing: -1px; line-height: 1.1; font-variant-numeric: tabular-nums; margin-bottom: 6px; }';
-    cHtml += '.tc-date { font-size: 14px; color: #aaa; }';
-    cHtml += '.tc-toggle { position: absolute; right: 24px; top: 24px; width: 28px; height: 28px; border-radius: 8px; background: rgba(255,255,255,0.1); border: none; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; }';
-    cHtml += '.tc-calendar { padding: 16px 24px 20px; display: block; }';
-    cHtml += '.tc-cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }';
-    cHtml += '.tc-cal-title { font-size: 16px; font-weight: 600; color: #ddd; }';
-    cHtml += '.tc-cal-nav { display: flex; gap: 6px; }';
-    cHtml += '.tc-cal-nav button { background: none; border: none; color: #aaa; cursor: pointer; font-size: 12px; padding: 4px; }';
-    cHtml += '.tc-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 12px; color: #888; margin-bottom: 8px; }';
-    cHtml += '.tc-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }';
-    cHtml += '.tc-day { height: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 10px; cursor: pointer; }';
-    cHtml += '.tc-day .d-solar { font-size: 16px; font-weight: 500; line-height: 1.2; color: #eee; }';
-    cHtml += '.tc-day .d-lunar { font-size: 10px; color: #777; line-height: 1.2; transform: scale(0.9); }';
-    cHtml += '.tc-day.today { background: #007aff; color: #fff; box-shadow: 0 4px 12px rgba(0,122,255,0.4); }';
-    cHtml += '.tc-day.today .d-solar { color: #fff; }';
-    cHtml += '.tc-day.today .d-lunar { color: rgba(255,255,255,0.8); }';
-    cHtml += '.tc-focus { background: #2a2a2a; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.05); }';
-    cHtml += '.tc-focus-left { display: flex; align-items: center; gap: 12px; }';
-    cHtml += '.tc-focus-btn { width: 28px; height: 28px; border-radius: 6px; border: none; background: rgba(255,255,255,0.1); color: #eee; cursor: pointer; font-size: 16px; }';
-    cHtml += '.tc-focus-time { font-size: 15px; font-weight: 600; min-width: 80px; text-align: center; }';
-    cHtml += '.tc-focus-start { background: rgba(255,255,255,0.15); border: none; color: #fff; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }';
-    cHtml += '</style>';
-    
-    cHtml += '<div class="tc-container">';
-    cHtml += '  <div class="tc-header">';
-    cHtml += '    <div class="tc-time" id="tcTime">00:00:00</div>';
-    cHtml += '    <div class="tc-date" id="tcDate">1月1日</div>';
-    cHtml += '    <button class="tc-toggle" id="tcToggle">▲</button>';
-    cHtml += '  </div>';
-    cHtml += '  <div class="tc-calendar" id="tcCalendar" style="display:none;">';
-    cHtml += '    <div class="tc-cal-head">';
-    cHtml += '      <div class="tc-cal-title" id="tcCalTitle">2026年</div>';
-    cHtml += '      <div class="tc-cal-nav">';
-    cHtml += '        <button id="tcPrevBtn">◀</button>';
-    cHtml += '        <button id="tcNextBtn">▶</button>';
-    cHtml += '      </div>';
-    cHtml += '    </div>';
-    cHtml += '    <div class="tc-weekdays"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>';
-    cHtml += '    <div class="tc-days" id="tcDays"></div>';
-    cHtml += '  </div>';
-    cHtml += '  <div class="tc-focus">';
-    cHtml += '    <div class="tc-focus-left">';
-    cHtml += '      <button class="tc-focus-btn" id="tcFocusMinus">-</button>';
-    cHtml += '      <span class="tc-focus-time" id="tcFocusTime">30 分钟</span>';
-    cHtml += '      <button class="tc-focus-btn" id="tcFocusPlus">+</button>';
-    cHtml += '    </div>';
-    cHtml += '    <button class="tc-focus-start" id="tcFocusStart">▶ 开始</button>';
-    cHtml += '  </div>';
-    cHtml += '</div>';
-
-    clockContainer.innerHTML = cHtml;
-    
-    var tcTime = document.getElementById('tcTime');
-    var tcDate = document.getElementById('tcDate');
-    var tcToggle = document.getElementById('tcToggle');
-    var tcCal = document.getElementById('tcCalendar');
-    var tcTitle = document.getElementById('tcCalTitle');
-    var tcDays = document.getElementById('tcDays');
-    var tcFMinus = document.getElementById('tcFocusMinus');
-    var tcFPlus = document.getElementById('tcFocusPlus');
-    var tcFTime = document.getElementById('tcFocusTime');
-    var tcFStart = document.getElementById('tcFocusStart');
-    
-    var viewDate = new Date(), focusMins = 30, focusTimer = null, focusLeft = 0, isFocus = false;
-    
-    function pad(n) { return n < 10 ? '0'+n : n; }
-    
-    function renderCal() {
-      var y = viewDate.getFullYear(), m = viewDate.getMonth();
-      tcTitle.textContent = y + '年' + (m+1) + '月';
-      var firstDay = new Date(y, m, 1).getDay();
-      var startDay = firstDay === 0 ? 6 : firstDay - 1;
-      var daysInMonth = new Date(y, m+1, 0).getDate();
-      var html = '';
-      for (var i=0; i<startDay; i++) html += '<div class="tc-day"></div>';
-      var today = new Date();
-      for (var d=1; d<=daysInMonth; d++) {
-        var isToday = (today.getFullYear()===y && today.getMonth()===m && today.getDate()===d);
-        html += '<div class="tc-day ' + (isToday?'today':'') + '"><span class="d-solar">'+d+'</span><span class="d-lunar">'+(isToday?'今天':'')+'</span></div>';
-      }
-      tcDays.innerHTML = html;
-    }
-    
-    tcToggle.onclick = function() {
-      if (tcCal.style.display === 'none') { tcCal.style.display = 'block'; tcToggle.textContent = '▼'; }
-      else { tcCal.style.display = 'none'; tcToggle.textContent = '▲'; }
-    };
-    
-    document.getElementById('tcPrevBtn').onclick = function() { viewDate.setMonth(viewDate.getMonth()-1); renderCal(); };
-    document.getElementById('tcNextBtn').onclick = function() { viewDate.setMonth(viewDate.getMonth()+1); renderCal(); };
-    
-    function tick() {
-      if (isFocus) return;
-      var d = new Date();
-      tcTime.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
-      tcDate.textContent = (d.getMonth()+1) + '月' + d.getDate() + '日，星期' + ['日','一','二','三','四','五','六'][d.getDay()];
-    }
-    
-    tcFMinus.onclick = function() { if (isFocus) return; focusMins = Math.max(5, focusMins-5); tcFTime.textContent = focusMins + ' 分钟'; };
-    tcFPlus.onclick = function() { if (isFocus) return; focusMins = Math.min(120, focusMins+5); tcFTime.textContent = focusMins + ' 分钟'; };
-    
-    tcFStart.onclick = function() {
-      if (isFocus) {
-        isFocus = false;
-        clearInterval(focusTimer);
-        tcFStart.textContent = '▶ 开始';
-        tcTime.style.color = '#fff';
-        tick();
-        return;
-      }
-      isFocus = true;
-      focusLeft = focusMins * 60;
-      tcFStart.textContent = '⏸ 停止';
-      tcTime.style.color = '#007aff';
-      
-      function upF() {
-        if (focusLeft <= 0) {
-          clearInterval(focusTimer);
-          isFocus = false;
-          tcFStart.textContent = '▶ 开始';
-          tcTime.style.color = '#fff';
-          alert('🎉 专注完成！');
-          tick();
-          return;
-        }
-        tcTime.textContent = pad(Math.floor(focusLeft/60)) + ':' + pad(focusLeft%60);
-        tcDate.textContent = '🍅 保持专注...';
-        focusLeft--;
-      }
-      upF();
-      focusTimer = setInterval(upF, 1000);
-    };
-    
-    tick();
-    setInterval(tick, 1000);
-    renderCal();
-  };
-
-  // 捕获全局点击（强行注入拦截）
-  window.addEventListener('click', function(e) {
-    var t = e.target;
-    if (!t || !t.closest) return;
-    if (t.closest('#toolkitBtn, #mpToolkitBtn, [data-open-toolkit]')) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (typeof window.__closeMoreMenus === 'function') window.__closeMoreMenus();
-      window.__openForceToolkit();
-    }
-  }, true);
-
-  // 捕获全局 Esc 退出
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && document.getElementById('__forceToolkitOverlay')) {
-      e.preventDefault();
-      window.__closeForceToolkit();
-    }
-  });
-})();
 
 /* ============================================================
    极简原生桌面通知（无需 Service Worker）
@@ -77146,6 +77207,103 @@ setTimeout(function () {
   setTimeout(function () { clearInterval(_chk); }, 15000);
 }, 800);
 console.log('🚀 客户端已加载，等待登录');
+/* ★ 跨年彩蛋：高级全屏星空粒子 + 毛玻璃祝福卡 + 自动淡入淡出 */
+(function initNewYearEasterEgg() {
+  var now = new Date(Date.now() + (typeof state !== 'undefined' && state.clockOffset ? state.clockOffset : 0));
+  var isEve = (now.getMonth() === 11 && now.getDate() === 31 && now.getHours() >= 23 && now.getMinutes() >= 50);
+  var isDay = (now.getMonth() === 0 && now.getDate() === 1);
+  if (!isEve && !isDay) return;
+  if (document.getElementById('__nyEgg')) return;
+  var targetYear = isDay ? now.getFullYear() : now.getFullYear() + 1;
+
+  var ov = document.createElement('div');
+  ov.id = '__nyEgg';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;' +
+    'display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .9s ease;' +
+    'background:radial-gradient(ellipse at 50% 30%,rgba(255,180,80,.18),rgba(20,12,48,.72) 60%,rgba(8,6,24,.9));';
+  var cv = document.createElement('canvas');
+  cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+  ov.appendChild(cv);
+
+  var card = document.createElement('div');
+  card.style.cssText = 'pointer-events:auto;position:relative;text-align:center;padding:38px 52px;border-radius:26px;' +
+    'background:rgba(255,255,255,.08);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);' +
+    'border:1px solid rgba(255,255,255,.22);box-shadow:0 24px 80px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.3);' +
+    'color:#fff;font-family:inherit;max-width:92vw;transform:translateY(18px) scale(.96);transition:transform .9s cubic-bezier(.16,1,.3,1);';
+  card.innerHTML =
+    '<div style="font-size:13px;letter-spacing:.35em;opacity:.7;text-transform:uppercase;">HAPPY NEW YEAR</div>' +
+    '<div style="font-size:64px;font-weight:800;line-height:1.15;margin:10px 0 4px;' +
+      'background:linear-gradient(120deg,#ffd86b,#ff8a65,#ff6b9d,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent;' +
+      'filter:drop-shadow(0 4px 18px rgba(255,180,80,.35));">' + targetYear + '</div>' +
+    '<div style="font-size:16px;opacity:.92;letter-spacing:.06em;margin-bottom:18px;">愿新岁胜旧岁，万事皆可期 ✨</div>' +
+    '<div id="__nyCountdown" style="font-size:13px;opacity:.7;letter-spacing:.1em;margin-bottom:18px;"></div>' +
+    '<button type="button" id="__nyClose" style="padding:9px 26px;border:1px solid rgba(255,255,255,.35);border-radius:999px;' +
+      'background:rgba(255,255,255,.14);color:#fff;font-size:13px;letter-spacing:.08em;cursor:pointer;transition:background .2s;">收下祝福</button>';
+  ov.appendChild(card);
+  document.body.appendChild(ov);
+  requestAnimationFrame(function () { ov.style.opacity = '1'; card.style.transform = 'none'; });
+
+  /* 星空礼花粒子 */
+  var ctx = cv.getContext('2d'), W, H, parts = [], raf;
+  function resize() { W = cv.width = innerWidth; H = cv.height = innerHeight; }
+  resize(); window.addEventListener('resize', resize);
+  var colors = ['#ffd86b', '#ff8a65', '#ff6b9d', '#a78bfa', '#67e8f9', '#ffffff'];
+  function burst(x, y) {
+    for (var i = 0; i < 48; i++) {
+      var a = Math.random() * Math.PI * 2, sp = 1.2 + Math.random() * 4.2;
+      parts.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 1, decay: 0.008 + Math.random() * 0.012,
+        r: 1.4 + Math.random() * 2.4, c: colors[Math.floor(Math.random() * colors.length)] });
+    }
+  }
+  function tick() {
+    ctx.clearRect(0, 0, W, H);
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      p.x += p.vx; p.y += p.vy; p.vy += 0.045; p.vx *= 0.992; p.life -= p.decay;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.c;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(tick);
+  }
+  tick();
+  var autoBurst = setInterval(function () {
+    burst(W * (0.15 + Math.random() * 0.7), H * (0.12 + Math.random() * 0.4));
+  }, 900);
+  burst(W * 0.5, H * 0.3);
+
+  /* 倒计时（跨年夜） */
+  var cdEl = document.getElementById('__nyCountdown');
+  var cdTimer = setInterval(function () {
+    var t = new Date(Date.now() + (typeof state !== 'undefined' && state.clockOffset ? state.clockOffset : 0));
+    if (t.getMonth() === 0 && t.getDate() === 1 && cdEl) {
+      cdEl.textContent = '🎆 ' + t.getFullYear() + ' 年 1 月 1 日 · 新年快乐';
+      clearInterval(cdTimer);
+      return;
+    }
+    var next = new Date(t.getFullYear() + 1, 0, 1, 0, 0, 0);
+    var s = Math.max(0, Math.floor((next - t) / 1000));
+    if (cdEl) cdEl.textContent = '距离 ' + targetYear + ' 年还有 ' +
+      String(Math.floor(s / 3600)).padStart(2, '0') + ':' +
+      String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' +
+      String(s % 60).padStart(2, '0');
+  }, 1000);
+
+  function close() {
+    ov.style.opacity = '0';
+    setTimeout(function () {
+      clearInterval(autoBurst); clearInterval(cdTimer); cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+    }, 900);
+  }
+  document.getElementById('__nyClose').onclick = close;
+  setTimeout(close, 25000);
+})();
+
 
 </script>
 </body>
@@ -77153,9 +77311,34 @@ console.log('🚀 客户端已加载，等待登录');
 
 var CHANGELOG_DATA = [
   {
-    v: '0.45.0', d: '2026-12-24', t: '好友体系 · 全站共同聊天 · 地图与移动端 · 稳定性汇总',
+    v: '0.46.0', d: '2026-12-27', t: '功能完善与体验优化',
     s: {
       Added: [
+        '在线用户与好友界面分离，全部用户可查看名片',
+        '群投票卡片与即时更新，支持删除投票、群文件与群相册',
+        '全局搜索支持按范围筛选（全部、私聊、群聊、消息）',
+        '举报处理结果支持无违规、系统提示、警告、禁言、封禁及自定义时长',
+        '网络详情新增丢包率，导出聊天图片支持选择范围',
+        '优化消息加载状态展示，新增跳到底部按钮与功能设置入口'
+      ],
+      Changed: [
+        '手机与电脑同时登录提示常驻在联系人栏',
+        '相对时间按自然日显示，移除液态玻璃与磨砂玻璃设置',
+        '小工具移除强制退出按钮，界面与交互现代化'
+      ],
+      Fixed: [
+        '修复消息偶尔无法加载、一直显示加载中与系统消息延迟问题',
+        '修复可能无法发消息、封禁时长无法设置、/jb 界面报错',
+        '修复移动端签到日历与关于面板排版、群投票与举报通知',
+        '修复历史遗留问题并更新安全策略'
+      ]
+    }
+  },
+  {
+    v: '0.45.0', d: '2026-12-26', t: 'UID 体系 · 好友体系 · API 鉴权 · 群聊与公告修复 · 测试管理员登录修复',
+    s: {
+      Added: [
+        
         '新增好友体系：需互为好友才能发私聊，支持好友申请/同意/拒绝/删除与自动同意开关（默认关）',
         'PC / 移动端 / lite 各自新增「全站用户」界面，可搜索用户、发起加好友、处理申请',
         '历史消息加载去防抖并新增 HTTPS 单会话兜底 /api/history/session，修复移动端与刚进聊天偶发空白',
@@ -77163,6 +77346,7 @@ var CHANGELOG_DATA = [
         '停服全量迁移 files 全部旧 UID，修复群聊丢失/成员空账号与钱包；修复 lite 重复私聊、PC/gw 默认折叠顶栏、群公告置顶/删除按钮、管理员统计消息总数改为磁盘真实条数',
         '修复 UID 迁移后群聊/私聊列表异常（群成员与 owner 旧 UID 残留、重复成员）；合并重复好友入口；lite 顶栏新增消息未读红点；API 改登录验证防直连并新增 /api/user/list、/api/groups；命令行帮助大焕新并新增 api/apitest',
         '深度优化：名片数据改走按需 /api/profile（只读放行、socket 失败回退）、lite 进一步精简、四语言词条补全、命令行 help 100 项全覆盖核对并补齐 kfopen',
+        '修复测试管理员有时无法登录：服务端新增校验客户端 SHA-256 哈希提交形式（此前只接受原文与 PBKDF2 哈希，必然失败）',
         '注册 UID 改为 0000000001 起累积并排队防重、旧用户按注册时间一次性迁移；全面更新命令行 help/friends/uidnext/uidmap；修复自己显示为好友、只读模式误拦正常请求与好友写操作；新增独立好友界面与红点、/api/profile 按需名片、lite CSS 精简、4 语言适配',
         '修复隧道 transport error 后重连遮罩残留导致整页 pointer-events:none、刷新后点不开会话/标题不变：connect 与 login-success 无条件解除遮罩，并移除全局 pointer-events 锁',
         '修复刷新后首点会话空白/标题未变、移动端再次点击误报「已退出当前会话」：撤销提前标记 currentTarget 的回归，保护 selectContact 辅助调用，改为立即渲染消息',
@@ -78309,8 +78493,93 @@ function precompressHtml(htmlStr) {
     (100 - gzLen / buf.length * 100).toFixed(1) + '% ↓)');
 }
 
+/* ★ 只下发当前语言的语言包：按请求语言裁剪 HTML 中的 I18N，减小首屏传输量 */
+var _I18N_LANG_CACHE = {};   /* lang -> {raw, br, gz} */
+function _detectPageLang(req) {
+  try {
+    var ck = String((req.headers && req.headers.cookie) || '');
+    var m = /(?:^|;\s*)gwLang=([^;]+)/.exec(ck);
+    if (m) {
+      var v = decodeURIComponent(m[1]);
+      if (['zh','zh-TW','en','zh-wenyan'].indexOf(v) >= 0) return v;
+    }
+  } catch (e) {}
+  try {
+    var al = String((req.headers && req.headers['accept-language']) || '').toLowerCase();
+    if (al.indexOf('zh-tw') >= 0 || al.indexOf('zh-hant') >= 0) return 'zh-TW';
+    if (al.indexOf('en') >= 0) return 'en';
+    if (al.indexOf('zh') >= 0) return 'zh';
+  } catch (e2) {}
+  return 'zh';
+}
+/* 从 HTML 中裁剪 I18N，只保留 keep 指定的语言块 */
+function _stripI18NLangs(html, keep) {
+  var s = String(html || '');
+  var key = 'var I18N=';
+  var ki = s.indexOf(key);
+  if (ki < 0) return null;
+  var bs = s.indexOf('{', ki);
+  if (bs < 0) return null;
+  var d = 0, i = bs, end = -1;
+  for (; i < s.length; i++) {
+    var ch = s[i];
+    if (ch === '"') { i++; while (i < s.length && s[i] !== '"') { if (s[i] === '\\') i++; i++; } continue; }
+    if (ch === '{') d++;
+    else if (ch === '}') { d--; if (d === 0) { end = i; break; } }
+  }
+  if (end < 0) return null;
+  var inner = s.slice(bs + 1, end);
+  var blocks = [];
+  var re = /(?:^|,)(?:"([^"]+)"|([A-Za-z_$][\w$]*))\s*:\s*\{/g;
+  var m;
+  while ((m = re.exec(inner)) !== null) {
+    var name = m[1] || m[2];
+    var bStart = m.index + m[0].length - 1;
+    var dd = 0, j = bStart;
+    for (; j < inner.length; j++) {
+      var c2 = inner[j];
+      if (c2 === '"') { j++; while (j < inner.length && inner[j] !== '"') { if (inner[j] === '\\') j++; j++; } continue; }
+      if (c2 === '{') dd++;
+      else if (c2 === '}') { dd--; if (dd === 0) break; }
+    }
+    blocks.push({ name: name, start: m.index, end: j + 1 });
+    re.lastIndex = j;
+  }
+  var out = [];
+  for (var bi = 0; bi < blocks.length; bi++) {
+    if (keep.indexOf(blocks[bi].name) >= 0) {
+      var _blk = inner.slice(blocks[bi].start, blocks[bi].end);
+      /* ★ 去掉块首尾多余逗号，避免裁剪后出现 ",," 语法错误 */
+      _blk = _blk.replace(/^,+/, '').replace(/,+$/, '');
+      out.push(_blk);
+    }
+  }
+  if (!out.length) return null;
+  return s.slice(0, bs + 1) + out.join(',') + s.slice(end);
+}
+/* 依据语言缓存裁剪后的压缩版本 */
+function _getLangVariant(req, res, raw) {
+  var lang = _detectPageLang(req);
+  var keep = (lang === 'en') ? ['en', 'zh']
+            : (lang === 'zh-TW' ? ['zh-TW', 'zh']
+            : (lang === 'zh-wenyan' ? ['zh-wenyan', 'zh']
+            : ['zh', 'zh-wenyan']));
+  var cached = _I18N_LANG_CACHE[lang];
+  if (!cached) {
+    var stripped = _stripI18NLangs(raw, keep);
+    if (!stripped) return null;
+    cached = {
+      raw: stripped,
+      br: zlib.brotliCompressSync(Buffer.from(stripped, 'utf8'), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }),
+      gz: zlib.gzipSync(Buffer.from(stripped, 'utf8'), { level: 6 })
+    };
+    _I18N_LANG_CACHE[lang] = cached;
+  }
+  return cached;
+}
+
 function sendDeviceHtml(req, res, ver, device) {
-  res.setHeader('Vary', 'Accept-Encoding, User-Agent');
+  res.setHeader('Vary', 'Accept-Encoding, User-Agent, Accept-Language');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('ETag', ver.etag);
   res.setHeader('X-Device', device);
@@ -78327,17 +78596,24 @@ function sendDeviceHtml(req, res, ver, device) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
 
   var ae = String(req.headers['accept-encoding'] || '');
-  if (ver.br && /\bbr\b/.test(ae)) {
+  /* ★ 只下发当前语言的语言包 */
+  var _v = ver;
+  var _lang = _detectPageLang(req);
+  try {
+    var _var = _getLangVariant(req, res, ver.raw);
+    if (_var) _v = { raw: _var.raw, br: _var.br, gz: _var.gz, etag: ver.etag };
+  } catch (eL) {}
+  if (_v.br && /\bbr\b/.test(ae)) {
     res.setHeader('Content-Encoding', 'br');
-    res.setHeader('Content-Length', ver.br.length);
-    res.end(ver.br);
-  } else if (ver.gz && /\bgzip\b/.test(ae)) {
+    res.setHeader('Content-Length', _v.br.length);
+    res.end(_v.br);
+  } else if (_v.gz && /\bgzip\b/.test(ae)) {
     res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Content-Length', ver.gz.length);
-    res.end(ver.gz);
+    res.setHeader('Content-Length', _v.gz.length);
+    res.end(_v.gz);
   } else {
-    res.setHeader('Content-Length', Buffer.byteLength(ver.raw, 'utf8'));
-    res.end(ver.raw);
+    res.setHeader('Content-Length', Buffer.byteLength(_v.raw, 'utf8'));
+    res.end(_v.raw);
   }
 }
 
@@ -78471,7 +78747,8 @@ app.use(function (req, res, next) {
 });
 
 /* ===== /lite 轻量版：手表/小屏设备的极简聊天页（gzip内嵌，仅约3KB） ===== */
-var LITE_HTML_GZ_B64 = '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';
+var LITE_HTML_GZ_B64 = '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';
+
 /* ===== /notice：公告中心（gzip 内嵌，公开查看，管理员设置） ===== */
 var NOTICE_HTML_GZ_B64 = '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';
 app.get('/notice', function (req, res) {
@@ -79795,7 +80072,7 @@ app.get('/gw', function (req, res) {
     '  <p class="footer-tag" style="font-size:11.5px;opacity:.55;margin-top:6px;">' +
     '    本软件由个人开发者制作，仅供局域网技术学习与内部演示，与腾讯公司无关。' +
     '    使用即表示同意 <a href="/privacy" style="text-decoration:underline;">隐私与服务政策</a>。' +
-    '    项目基于众多开源软件构建，<a href="/yingyong" style="text-decoration:underline;">查看完整开源软件清单与许可证 →</a>' +
+    '    项目基于众多开源软件构建，<a href="/yinyong" style="text-decoration:underline;">查看完整开源软件清单与许可证 →</a>' +
     '  </p>',
     '  <p class="footer-tag" style="font-size:11px;opacity:.5;margin-top:4px;">' +
     '    🔐 局域网直连使用自签名证书（首次点“继续访问”即可）；' +
@@ -82698,19 +82975,19 @@ function kfRenderPage(sess, isAdmin, sessToken, submitOkId) {
     parts.push('      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#666;">');
     parts.push('        分类');
     parts.push('        <select id="fbCategory" name="category" class="cat-select">');
-    parts.push('          <option value="bug">🐞 缺陷</option>');
-    parts.push('          <option value="feature">💡 特性</option>');
-    parts.push('          <option value="suggestion">✏️ 建议</option>');
+    '      \'<option value="bug">🐞 缺陷</option>\'+',
+    '      \'<option value="feature">💡 特性</option>\'+',
+    '      \'<option value="suggestion">✏️ 建议</option>\'+',
     parts.push('          <option value="question" selected>❓ 提问</option>');
     parts.push('        </select>');
     parts.push('      </label>');
     parts.push('      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#666;">');
     parts.push('        优先级');
     parts.push('        <select id="fbPriority" name="priority" class="pri-select">');
-    parts.push('          <option value="low">低</option>');
+    '      \'<option value="low">低</option>\'+',
     parts.push('          <option value="normal" selected>普通</option>');
-    parts.push('          <option value="high">高</option>');
-    parts.push('          <option value="urgent">紧急</option>');
+    '      \'<option value="high">高</option>\'+',
+    '      \'<option value="urgent">紧急</option>\'+',
     parts.push('        </select>');
     parts.push('      </label>');
     parts.push('    </div>');
@@ -83937,7 +84214,7 @@ function kfRenderPageV2(sess, isAdmin, sessToken, submitOkId, lang) {
             (stKeys[_sk] === st ? ' selected' : '') + ' data-kf="st_' + stKeys[_sk] + '">' +
             esc(STATUS[stKeys[_sk]].zh) + '</option>';
         }
-        html += '</select>';
+    '    \'</select>\'+',
 
         html += '<label data-kf="adm_priority">优先级</label>';
         html += '<select class="bt-adm-pri" data-id="' + esc(f.id) + '">';
@@ -83948,7 +84225,7 @@ function kfRenderPageV2(sess, isAdmin, sessToken, submitOkId, lang) {
             (prKeys[_pk] === (f.priority || 'normal') ? ' selected' : '') + ' data-kf="pri_' + prKeys[_pk] + '">' +
             esc(prNames[prKeys[_pk]]) + '</option>';
         }
-        html += '</select>';
+    '    \'</select>\'+',
         html += '<button type="button" class="bt-adm-btn" data-adm-save="' +
           esc(f.id) + '" data-kf="adm_save">保存</button></div>';
 
@@ -85258,16 +85535,29 @@ app.get('/kf/api/export', function (req, res) {
   res.end(json);
 });
 
+/* ★ /jb 鉴权：支持 gw_session cookie 或 X-User-Id + X-Auth-Token（与 API 一致） */
+function jbAuth(req) {
+  try {
+    var a = apiAuth(req);
+    if (a && a.id) return a;
+  } catch (e) {}
+  var sess = gwGetSession(req);
+  if (sess) {
+    var u = persistentUsers[sess.userName] || {};
+    return { id: String(u.id || sess.userId || ''), name: sess.userName, isAdmin: !!u.isAdmin };
+  }
+  return null;
+}
 app.get('/jb', function (req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
 
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) {
     res.redirect(302, '/login?returnTo=' + encodeURIComponent('/jb'));
     return;
   }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) {
     res.end('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>无权限</title><style>body{font-family:-apple-system,sans-serif;background:#f6fef9;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.c{background:#fff;padding:48px 40px;border-radius:20px;text-align:center;box-shadow:0 20px 60px rgba(198,40,40,.15)}h2{color:#c62828;margin-bottom:16px}p{color:#666;margin-bottom:24px}a{color:#07c160;text-decoration:none;font-weight:600}</style></head><body><div class="c"><div style="font-size:64px;">🚫</div><h2>无权限访问</h2><p>举报管理仅限管理员访问。</p><a href="/gw">返回官网</a></div></body></html>');
     return;
@@ -85279,7 +85569,7 @@ app.get('/jb', function (req, res) {
     if (reportsList[_ji].status === 'pending') _pending++;
     else _handled++;
   }
-  var _safeName = String(sess.userName).replace(/[<>&"]/g, '');
+  var _safeName = String(sess.name || '').replace(/[<>&"]/g, '');
 
   res.end([
     '<!DOCTYPE html>',
@@ -85324,10 +85614,14 @@ app.get('/jb', function (req, res) {
     '.item-handled b{color:#555}',
     '.item-meta{font-size:12.5px;color:#888;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap}',
     '.item-meta b{color:#555}',
+    '.item-status{display:inline-block;margin:0 0 6px;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700;background:rgba(198,40,40,.1);color:#c62828}',
+    '.item.handled .item-status{background:rgba(158,158,158,.14);color:#757575}',
     '.item-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}',
     '.btn{padding:5px 12px;border:none;border-radius:14px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;transition:filter .15s}',
     '.btn:hover{filter:brightness(.94)}',
     '.btn-ok{background:#07c160;color:#fff}',
+    '.btn-warn{background:#fff3e0;color:#e65100;border:1px solid #ffcc80}',
+    '.btn-warn:hover{background:#ffe0b2}',
     '.btn-del{background:#f5f5f5;color:#c62828}',
     '.btn-del:hover{background:rgba(198,40,40,.12)}',
     '.empty{text-align:center;padding:60px 20px;color:#999;font-size:14px}',
@@ -85366,6 +85660,15 @@ app.get('/jb', function (req, res) {
     '<button class="chip active" data-f="all" type="button">全部</button>',
     '<button class="chip" data-f="pending" type="button">待处理</button>',
     '<button class="chip" data-f="handled" type="button">已处理</button>',
+    '<select id="jbDuration" class="chip" title="禁言/封禁时长" style="padding:6px 10px;border-radius:16px;border:1px solid #e5e7eb;background:#fff;color:#666;font-size:13px;cursor:pointer;font-family:inherit;">',
+    '<option value="0">永久</option>',
+    '<option value="10">10分钟</option>',
+    '<option value="60">1小时</option>',
+    '<option value="1440">1天</option>',
+    '<option value="4320">3天</option>',
+    '<option value="10080">7天</option>',
+    '<option value="43200">30天</option>',
+    '</select>',
     '</div>',
     '<div class="list" id="jbList"></div>',
     '</div>',
@@ -85393,7 +85696,7 @@ app.get('/jb', function (req, res) {
     '    html+=\'<div class="item \'+cls+\'" data-id="\'+esc(r.id)+\'">\'+',
     '      \'<div class="item-id">\'+esc(r.id)+\'</div>\'+',
     '      \'<div class="item-body">\'+',
-    '        \'<div class="item-title">🚨 \'+esc(r.reason)+\'</div>\'+',
+    "        '<div class=\"item-title\">'+(r.targetType==='group'?\"👥\":(r.targetType==='user'?\"👤\":\"💬\"))+' 🚨 '+esc(r.reason)+'</div>'+",
     '        (r.detail',
     '          ? \'<div class="item-section"><div class="item-label">详细说明</div>\'+',
     '            \'<div class="item-value">\'+esc(r.detail)+\'</div></div>\'',
@@ -85403,7 +85706,7 @@ app.get('/jb', function (req, res) {
     '            \'<div class="item-quote-full">\'+esc(r.msgContent)+\'</div></div>\'',
     '          : \'\')+',
     '        (r.msgId ? \'<div class="item-msgid">消息 ID: \'+esc(r.msgId)+\'</div>\' : \'\')+',
-    '        \'<div class="item-meta">\'+',
+    '        \'<div class=item-meta><div class=item-status>\'+(r.status==="pending"?"待处理":(r.punishment==="ban"?"已封禁":(r.punishment==="mute"?"已禁言":(r.punishment==="warn"?"已警告":"已处理"))))+\'</div>\'+',
     '          \'<span>举报人：<b>\'+esc(r.reporterName)+\'</b></span>\'+',
     '          \'<span>被举报：<b>\'+esc(r.targetName)+\'</b></span>\'+',
     '          \'<span>类型：\'+(({user:"用户",group:"群组",message:"消息"})[r.targetType]||"消息")+\'</span>\'+',
@@ -85416,7 +85719,8 @@ app.get('/jb', function (req, res) {
     '      \'</div>\'+',
     '      \'<div class="item-actions">\'+',
     '        (r.status==="pending"?\'<button class="btn btn-ok" data-act="ok" data-id="\'+esc(r.id)+\'">标记已处理</button>\':\'\')+',
-    '        \'<button class="btn btn-warn" data-act="punish" data-punish="warn" data-id="\'+esc(r.id)+\'">⚠️ 警告</button>\'+',
+    '        \'<button class="btn btn-ghost" data-act="punish" data-punish="none" data-id="\'+esc(r.id)+\'">✅ 无违规</button>\'+',
+    '        \'<button class="btn btn-ghost" data-act="punish" data-punish="system" data-id="\'+esc(r.id)+\'">🔔 系统提示</button>\'+',
     '        \'<button class="btn btn-warn" data-act="punish" data-punish="mute" data-id="\'+esc(r.id)+\'">🔇 禁言</button>\'+',
     '        \'<button class="btn btn-del" data-act="punish" data-punish="ban" data-id="\'+esc(r.id)+\'">🚫 封禁</button>\'+',
     '        \'<button class="btn btn-del" data-act="del" data-id="\'+esc(r.id)+\'">删除</button>\'+',
@@ -85445,9 +85749,10 @@ app.get('/jb', function (req, res) {
     '    }).catch(function(){toast("网络错误",true);});',
     '  } else if(act==="punish"){',
     '    var action=btn.getAttribute("data-punish")||"warn";',
-    '    var label={warn:"警告提醒",mute:"禁言",ban:"封禁"}[action]||"警告";',
-    '    if(!confirm("批准处罚（"+label+"）？将向被处罚者与举报人下发通知。"))return;',
-    '    fetch("/jb/api/punish",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,action:action})}).then(function(r){return r.json();}).then(function(d){',
+    '    var label={warn:"警告提醒",mute:"禁言",ban:"封禁",none:"无违规",system:"系统提示"}[action]||"警告";',
+    '    var durEl=document.getElementById("jbDuration"); var duration=durEl?parseInt(durEl.value,10)||0:0;',
+    '    if(!confirm("执行处理（"+label+"）？将向被处罚者与举报人下发通知。"))return;',
+    '    fetch("/jb/api/punish",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,action:action,duration:duration})}).then(function(r){return r.json();}).then(function(d){',
     '      if(d&&d.ok){toast("✅ 已批准处罚：" + label);render();}',
     '      else{toast((d&&d.error)||"处罚失败",true);}',
     '    }).catch(function(){toast("网络错误",true);});',
@@ -85466,17 +85771,17 @@ app.get('/jb', function (req, res) {
 });
 
 app.get('/jb/api/list', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok: false }); return; }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) { res.status(403).json({ ok: false }); return; }
   res.json({ ok: true, list: reportsList });
 });
 
 app.post('/jb/api/delete', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok: false }); return; }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) { res.status(403).json({ ok: false }); return; }
   gwReadBody(req, function (err, body) {
     if (err) { res.json({ ok: false, error: '参数错误' }); return; }
@@ -85489,15 +85794,15 @@ app.post('/jb/api/delete', function (req, res) {
     if (idx === -1) { res.json({ ok: false, error: '举报不存在' }); return; }
     reportsList.splice(idx, 1);
     saveReports();
-    console.log('🗑️ 举报已删除：' + id + ' by ' + sess.userName);
+    console.log('🗑️ 举报已删除：' + id + ' by ' + sess.name);
     res.json({ ok: true });
   });
 });
 
 app.post('/jb/api/status', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok: false }); return; }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) { res.status(403).json({ ok: false }); return; }
   gwReadBody(req, function (err, body) {
     if (err) { res.json({ ok: false, error: '参数错误' }); return; }
@@ -85511,7 +85816,7 @@ app.post('/jb/api/status', function (req, res) {
     if (!r) { res.json({ ok: false, error: '举报不存在' }); return; }
     r.status = (status === 'pending') ? 'pending' : 'handled';
     r.handledAt = Date.now();
-    r.handledBy = sess.userName;
+    r.handledBy = sess.name;
     saveReports();
     res.json({
       ok: true,
@@ -85527,30 +85832,62 @@ app.post('/jb/api/status', function (req, res) {
 
 /* ★ 举报管理：批准处罚（管理员），并向被处罚者与举报人下发安全中心风格通知 */
 app.post('/jb/api/punish', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok:false, error:'未登录' }); return; }
-  var admin = persistentUsers[sess.userName] || {};
+  var admin = persistentUsers[sess.name] || {};
   if (!admin.isAdmin) { res.status(403).json({ ok:false, error:'需要管理员权限' }); return; }
   gwReadBody(req, function (err, body) {
     if (err || !body) { res.json({ ok:false, error:'参数错误' }); return; }
     var id = String(body.id || ''), action = String(body.action || 'warn');
     var note = String(body.note || '').trim().slice(0, 200);
+    /* ★ 封禁/禁言时长（分钟，0=永久） */
+    var durationMin = Math.max(0, Math.min(43200, parseInt(body.duration, 10) || 0));
     var r = null;
     for (var i = 0; i < reportsList.length; i++) if (reportsList[i].id === id) { r = reportsList[i]; break; }
     if (!r) { res.json({ ok:false, error:'举报不存在' }); return; }
-    var targetUser = getUserById(r.targetId || '');
-    var targetName = r.targetName || (targetUser && targetUser.name) || '被举报用户';
+    /* ★ 修复：举报记录字段为 targetUserId（旧数据可能为 targetId），兼容读取 */
+    var _tgtId = String(r.targetUserId || r.targetId || '');
+    var targetUser = getUserById(_tgtId);
+    /* ★ 关键修复：getUserById 对离线用户返回拷贝对象，必须同时修改 persistentUsers 原始记录并落盘 */
+    var _persistRec = null;
+    for (var _pk in persistentUsers) {
+      if (!persistentUsers.hasOwnProperty(_pk)) continue;
+      if (persistentUsers[_pk] && String(persistentUsers[_pk].id) === _tgtId) { _persistRec = persistentUsers[_pk]; break; }
+    }
+    var targetName = r.targetName || (targetUser && targetUser.name) || (_persistRec && _persistRec.name) || '被举报用户';
+    var _durTxt = durationMin > 0 ? (durationMin >= 1440 ? (durationMin / 1440) + ' 天' : durationMin + ' 分钟') : '永久';
     var msg = '';
-    if (action === 'mute') {
-      msg = '你的账号因不文明用语被举报，已限制发言功能（禁言）。请规范使用账号，文明发言。';
-      if (targetUser) { targetUser.muted = true; persistUsers && saveUsers(); }
+    if (action === 'none') {
+      msg = '经审核，本次举报未发现违规行为，无需处理。感谢你的理解与配合。';
+    } else if (action === 'system') {
+      msg = '系统提示：你的账号因被举报已记录，请注意文明发言，遵守社区规范。';
+    } else if (action === 'mute') {
+      msg = '你的账号因不文明用语被举报，已限制发言功能（禁言' + (durationMin > 0 ? ' ' + _durTxt : '') + '）。请规范使用账号，文明发言。';
+      var _muteUntil = durationMin > 0 ? Date.now() + durationMin * 60000 : 0;
+      if (targetUser) { targetUser.muted = true; targetUser.muteUntil = _muteUntil; }
+      if (_persistRec) { _persistRec.muted = true; _persistRec.muteUntil = _muteUntil; }
+      saveUsers();
     } else if (action === 'ban') {
-      msg = '你的账号因违规被举报，已被封禁。请规范使用账号，文明发言。';
-      if (targetUser) { targetUser.banned = true; saveUsers(); }
+      msg = '你的账号因违规被举报，已被封禁（' + _durTxt + '）。请规范使用账号，文明发言。';
+      var _banUntil = durationMin > 0 ? Date.now() + durationMin * 60000 : 0;
+      if (targetUser) { targetUser.banned = true; targetUser.banUntil = _banUntil; }
+      if (_persistRec) { _persistRec.banned = true; _persistRec.banUntil = _banUntil; }
+      saveUsers();
+      /* ★ 立即断开被封禁者在线连接 */
+      try {
+        var _banSocks = [];
+        io.sockets.sockets.forEach(function (sk) {
+          if (sk && sk.data && sk.data.userId === _tgtId) _banSocks.push(sk);
+        });
+        for (var _bi = 0; _bi < _banSocks.length; _bi++) {
+          _banSocks[_bi].emit('force-logout', { reason: '账号已被封禁', until: _banUntil });
+          _banSocks[_bi].disconnect(true);
+        }
+      } catch (eBan) {}
     } else {
       msg = '你的账号因不文明用语已被他人举报。请规范使用账号，文明发言，切勿使用侮辱、谩骂、粗俗类用语。否则平台有权进行限制相应功能、禁用账号等处罚，感谢你的理解。';
     }
-    r.status = 'handled'; r.handledAt = Date.now(); r.handledBy = sess.userName;
+    r.status = 'handled'; r.handledAt = Date.now(); r.handledBy = sess.name || sess.userName;
     r.punishment = action; r.punishNote = note;
     saveReports();
     /* 给被处罚者发安全中心卡片消息 */
@@ -85558,13 +85895,25 @@ app.post('/jb/api/punish', function (req, res) {
       var card = {
         id: 'safe_' + Date.now().toString(36),
         type: 'safety',
-        safetyKind: action === 'warn' ? 'warn' : 'punish',
-        title: action === 'warn' ? '文明交友温馨提醒' : '违规处罚通知',
+        safetyKind: (action === 'none' || action === 'system') ? 'result' : (action === 'warn' ? 'warn' : 'punish'),
+        title: action === 'none' ? '举报审核结果' : (action === 'system' ? '系统提示' : (action === 'warn' ? '文明交友温馨提醒' : '违规处罚通知')),
         subtitle: '安全中心',
         body: msg,
         time: Date.now()
       };
       emitToUser(targetUser.id, 'safety-notice', card);
+      addSafetyNotice(targetUser.id, card); /* ★ 持久化到安全中心 */
+      /* ★ 卡片消息写入「系统」私聊历史（刷新后仍可见） */
+      try {
+        var _ks = getHistoryKey('private', targetUser.id, 'SYSTEM');
+        saveMessage('private', _ks, {
+          msgId: card.id, from: 'SYSTEM', fromName: '安全中心', to: targetUser.id,
+          content: card.body, time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          type: 'safety', safetyKind: card.safetyKind, title: card.title,
+          subtitle: card.subtitle, body: card.body,
+          isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
+        });
+      } catch (e) {}
       /* 同时写一条文本系统消息到与举报人的私聊（若存在）以便留痕 */
       try {
         var _k = getHistoryKey('private', targetUser.id, 'SYSTEM');
@@ -85573,20 +85922,44 @@ app.post('/jb/api/punish', function (req, res) {
           content: msg, time: new Date().toLocaleString('zh-CN', { hour12: false }),
           type: 'text', isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
         });
+        /* ★ 系统消息也要即时推送，否则要等刷新/重连才能收到 */
+        emitToUser(targetUser.id, 'private-message', {
+          msgId: messageHistory[_k][messageHistory[_k].length - 1].msgId,
+          from: 'SYSTEM', fromName: '系统', to: targetUser.id,
+          content: msg, ts: Date.now(),
+          time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          type: 'text', isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
+        });
       } catch (e) {}
     }
     /* 给举报人发「举报结果通知」卡片 */
     if (r.reporterId) {
-      emitToUser(r.reporterId, 'safety-notice', {
+      var _repCard = {
         id: 'safe_rep_' + Date.now().toString(36),
         type: 'safety',
         safetyKind: 'result',
         title: '举报结果通知',
         subtitle: '安全中心',
-        body: '举报对象：' + targetName + '\n审核结果：已确认有违规行为\n处理方式：已处置' + (note ? ('（' + note + '）') : ''),
+        body: '举报对象：' + targetName + '\n审核结果：' +
+          (action === 'none' ? '未发现违规' : (action === 'system' ? '已发送系统提示' : '已确认有违规行为并处置')) +
+          '\n处理方式：' + ({warn:'警告提醒',mute:'禁言',ban:'封禁',none:'无违规',system:'系统提示'}[action] || '已处理') +
+          (durationMin > 0 && (action === 'mute' || action === 'ban') ? '（' + _durTxt + '）' : '') +
+          (note ? ('\n备注：' + note) : ''),
         reportId: r.id,
         time: Date.now()
-      });
+      };
+      emitToUser(r.reporterId, 'safety-notice', _repCard);
+      addSafetyNotice(r.reporterId, _repCard); /* ★ 持久化到安全中心 */
+      try {
+        var _kr = getHistoryKey('private', r.reporterId, 'SYSTEM');
+        saveMessage('private', _kr, {
+          msgId: _repCard.id, from: 'SYSTEM', fromName: '安全中心', to: r.reporterId,
+          content: _repCard.body, time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          type: 'safety', safetyKind: 'result', title: _repCard.title,
+          subtitle: _repCard.subtitle, body: _repCard.body, reportId: r.id,
+          isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
+        });
+      } catch (e2) {}
     }
     io.emit('jb-updated', { id: r.id, status: r.status, punishment: action });
     res.json({ ok:true, item:{ id:r.id, status:r.status, punishment:action } });
@@ -85604,8 +85977,12 @@ function apiAuth(req) {
       var tk = decodeURIComponent(sm[1]);
       if (typeof gwSessions === 'object' && gwSessions[tk]) {
         var _s = gwSessions[tk];
-        var _u = _s.userName || _s.name || _s.userId;
-        if (persistentUsers[_u]) return { id: persistentUsers[_u].id, name: _u };
+        /* ★ 安全更新：校验会话过期时间，过期会话立即失效 */
+        if (_s && _s.expires && _s.expires < Date.now()) { delete gwSessions[tk]; }
+        else {
+          var _u = _s && (_s.userName || _s.name || _s.userId);
+          if (_u && persistentUsers[_u]) return { id: persistentUsers[_u].id, name: _u };
+        }
       }
     }
     var uid = String((req.headers && req.headers['x-user-id']) || '');
@@ -85618,7 +85995,12 @@ function apiAuth(req) {
         var toks = _r.deviceTokens || [];
         for (var i = 0; i < toks.length; i++) {
           var _tt = toks[i] && (toks[i].token || toks[i]);
-          if (_tt && String(_tt) === dtk) return { id: String(_r.id), name: _n };
+          /* ★ 安全更新：恒定时间比较令牌，避免时序侧信道 */
+          if (_tt && String(_tt).length === String(dtk).length) {
+            var _diff = 0, _a = String(_tt), _b = String(dtk);
+            for (var _ci = 0; _ci < _a.length; _ci++) _diff |= _a.charCodeAt(_ci) ^ _b.charCodeAt(_ci);
+            if (_diff === 0) return { id: String(_r.id), name: _n };
+          }
         }
       }
     }
@@ -86109,8 +86491,8 @@ app.get('/yinyong', function (req, res) {
   var _u = _sess ? String(_sess.userName || '') : '';
   var _nav = _u
     ? ('<span class="nav-user">👤 ' + _e(_u) + '</span>' +
-       '<a class="nav-btn-logout" href="/download/logout?returnTo=/yingyong">退出</a>')
-    : '<a class="nav-login" href="/login?returnTo=/yingyong">登录</a>';
+       '<a class="nav-btn-logout" href="/download/logout?returnTo=/yinyong">退出</a>')
+    : '<a class="nav-login" href="/login?returnTo=/yinyong">登录</a>';
 
   var rowHtml = [
     '<tr><td><b>' + _e("Node.js") + '</b></td>' +
@@ -86247,7 +86629,7 @@ app.get('/yinyong', function (req, res) {
     '  <nav class="nav-menu">',
     '    <a href="/gw">首页</a><a href="/gy">关于</a><a href="/log">版本日志</a>',
     '    <a href="/download">下载中心</a><a href="/privacy">隐私政策</a>',
-    '    <a href="/yingyong" class="active">开源软件</a><a href="/kf">反馈中心</a>',
+    '    <a href="/yinyong" class="active">开源软件</a><a href="/kf">反馈中心</a>',
     '  </nav>',
     '  <button type="button" class="theme-btn" id="themeToggle" title="切换主题">🌓</button>',
     '  ' + _nav,
@@ -86293,7 +86675,7 @@ app.get('/yinyong', function (req, res) {
     '<footer class="footer"><div class="links">',
     '  <a href="/gw">首页</a><a href="/gy">关于</a><a href="/log">版本日志</a>',
     '  <a href="/download">下载中心</a><a href="/privacy">隐私政策</a>',
-    '  <a href="/yingyong">开源软件</a><a href="/kf">反馈中心</a>',
+    '  <a href="/yinyong">开源软件</a><a href="/kf">反馈中心</a>',
     '</div><div>© ' + new Date().getFullYear() + ' 局域网·聊天 · v' + _yv + '</div></footer>',
     '<script>(function(){',
     '  var KEY="gwTheme";var mq=window.matchMedia?window.matchMedia("(prefers-color-scheme: dark)"):null;',
@@ -86438,7 +86820,7 @@ app.get('/privacy', function (req, res) {
     '    <a href="/download">下载中心</a>',
     '    <a href="/gy">关于</a>',
     '    <a href="/privacy" class="active">隐私政策</a>',
-    '    <a href="/yingyong">开源软件</a>',
+    '    <a href="/yinyong">开源软件</a>',
     '  </nav>',
     '  <button type="button" class="theme-btn" id="themeToggle" title="切换主题">🌓</button>',
     '  ' + _loginNav,
@@ -86452,7 +86834,7 @@ app.get('/privacy', function (req, res) {
     '<main class="wrap">',
     '  <section><h2>📌 一、总则</h2>',
     '    <p>本应用为<strong>局域网内即时通讯演示工具</strong>，运行在你自己的服务器（Node.js 单文件服务端）上。所有数据默认保存在服务器的 <code>./files/</code> 目录中，不经过任何第三方云服务，不由开发者集中托管。</p>',
-    '    <p>本政策适用于本应用的网页客户端、Web 终端、官网（/gw）、下载中心（/download）、反馈中心（/kf）、隐私页（/privacy）、开源软件页（/yingyong）以及人格测评（/mbti）等全部页面与功能。</p>',
+    '    <p>本政策适用于本应用的网页客户端、Web 终端、官网（/gw）、下载中心（/download）、反馈中心（/kf）、隐私页（/privacy）、开源软件页（/yinyong）以及人格测评（/mbti）等全部页面与功能。</p>',
     '    <div class="callout">使用本应用即表示你已阅读并理解本政策。如不同意，请停止使用并删除你的本地数据。</div>',
     '  </section>',
     '  <section><h2>📦 二、我们收集的信息</h2><ul>',
@@ -86491,7 +86873,7 @@ app.get('/privacy', function (req, res) {
     '  <section><h2>📮 八、联系我们</h2>',
     '    <p>如对本政策有疑问、需要访问/更正/删除你的数据，或对数据处理有异议，可通过应用内「📮 反馈中心」提交工单，或/privacy 直接联系服务器管理员。我们会在合理期限内处理你的请求。</p></section>',
     '  <section><h2>🧩 九、第三方开源组件</h2>',
-    '    <p>本应用使用多个开源软件（如 Node.js、Express、Socket.IO、PeerJS、terser 等），它们各自的版权归原作者所有，按其开源许可证（MIT / BSD / MPL-2.0 等）授权使用。完整清单、版本与许可证详见 <a href="/yingyong" style="color:var(--accent)">开源软件与引用 /yingyong</a> 页面。这些组件的网络请求（如 PeerJS 信令、TURN 中继、IP 归属地查询）仅在对应功能启用时发生。</p></section>',
+    '    <p>本应用使用多个开源软件（如 Node.js、Express、Socket.IO、PeerJS、terser 等），它们各自的版权归原作者所有，按其开源许可证（MIT / BSD / MPL-2.0 等）授权使用。完整清单、版本与许可证详见 <a href="/yinyong" style="color:var(--accent)">开源软件与引用 /yinyong</a> 页面。这些组件的网络请求（如 PeerJS 信令、TURN 中继、IP 归属地查询）仅在对应功能启用时发生。</p></section>',
     '  <section><h2>👶 十、未成年人保护</h2>',
     '    <p>本应用面向局域网技术学习与内部演示，不面向未满 14 周岁的未成年人。若你是未成年人的监护人，发现其使用了本应用并提供了个人信息，可通过反馈中心联系我们删除相关数据。</p></section>',
     '</main>',
@@ -86502,7 +86884,7 @@ app.get('/privacy', function (req, res) {
     '    <a href="/download">下载中心</a>',
     '    <a href="/gy">关于</a>',
     '    <a href="/privacy">隐私政策</a>',
-    '    <a href="/yingyong">开源软件</a>',
+    '    <a href="/yinyong">开源软件</a>',
     '    <a href="/kf">反馈中心</a>',
     '  </div>',
     '  <div>© ' + new Date().getFullYear() +
@@ -87367,6 +87749,8 @@ app.post('/api/upload-file', attackGuardMiddleware, csrfGuard,
 
 /* 大文件下载/预览接口：带 20MB/s 限速、断点续传与 LRU 更新 */
 app.get('/api/file/:fileId', function (req, res) {
+  /* ★ 安全加固：文件直链需登录（浏览器 <img> 自动携带同域 cookie） */
+  if (!apiAuth(req)) { return res.status(401).end('unauthorized'); }
   try {
     var fileId = String(req.params.fileId || '');
     /* ★ 安全加固：原实现只拦 '..'，Windows 下 '..\\' 或绝对路径仍可能穿越。
@@ -89940,9 +90324,21 @@ io.on('connection', function (socket) {
           delete pendingTestAdmins[name];
           pending = null;
         }
+        /* ★ 空密码 = 申请验证码（首次或重试），始终返回 TEST_ADMIN_CODE_REQUIRED 让客户端弹输入框；
+           只有非空密码才走校验。修复"第二次点击按钮卡在验证码错误"问题 */
+        if (!inputPwd) { pending = null; }
         if (!pending) {
-          var code = genVerifyCode();
+          /* ★ 同一 IP 在 2 分钟内重复申请时复用上次验证码，避免用户抄码后再次点击登录导致码失效 */
+          var _ipNow = '';
+          try { _ipNow = _getRealIpFromSocket(socket); } catch (eIP) {}
+          var _reuse = null;
+          try {
+            var _prev = pendingTestAdmins['_last_' + name];
+            if (_prev && _prev.ip === _ipNow && (Date.now() - _prev.at) < 120000) _reuse = _prev.code;
+          } catch (eRP) {}
+          var code = _reuse || genVerifyCode();
           pendingTestAdmins[name] = { code: code, expires: Date.now() + 300000 };
+          pendingTestAdmins['_last_' + name] = { code: code, ip: _ipNow, at: Date.now() };
           console.log('\n=============================================');
           console.log('🧪 测试管理员 ' + name + ' 请求登录');
           console.log('🔑 验证码：' + code + '（5分钟内有效）');
@@ -89950,8 +90346,13 @@ io.on('connection', function (socket) {
           socket.emit('login-error', 'TEST_ADMIN_CODE_REQUIRED');
           return;
         }
-        var isValid = (inputPwd === hashSecret(pending.code)) ||
-                      (inputPwd === pending.code);
+        /* ★ 兼容三种提交形式：
+           ① 原文验证码  ② 服务端 PBKDF2 哈希  ③ 客户端 SHA-256('lanchat::secret::' + code) */
+        var _clientHash = '';
+        try { _clientHash = crypto.createHash('sha256').update('lanchat::secret::' + pending.code).digest('hex'); } catch (eCH) {}
+        var isValid = (inputPwd === pending.code) ||
+                      (inputPwd === hashSecret(pending.code)) ||
+                      (!!_clientHash && inputPwd.toLowerCase() === _clientHash.toLowerCase());
         if (!isValid) {
           socket.emit('login-error', '测试管理员验证码错误');
           return;
@@ -92117,7 +92518,11 @@ io.on('connection', function (socket) {
         var _lm = _msgsG.slice(-20).map(function (m) {
           return { msgId: m.msgId, from: m.from, to: m.to, groupId: m.groupId,
                    content: (typeof m.content === "string" ? m.content.slice(0,500) : ""),
-                   type: m.type === "voice" ? "voice" : (m.type === "image" || m.fileId) ? "image" : "text", duration: m.duration || 0, readUsers: Array.isArray(m.readUsers) ? m.readUsers.slice(0,20) : [],
+                   type: m.type || (m.fileId ? "image" : "text"), duration: m.duration || 0, readUsers: Array.isArray(m.readUsers) ? m.readUsers.slice(0,20) : [],
+                   fileName: m.fileName || "", fileData: m.fileData || "",
+                   safetyKind: m.safetyKind || "", title: m.title || "", subtitle: m.subtitle || "", body: m.body || "",
+                   voteId: m.voteId || "", question: m.question || "", options: m.options || [], results: m.results || {}, voters: m.voters || [],
+                   packetId: m.packetId || "", location: m.location || null, isSystemNotice: !!m.isSystemNotice,
                    fileId: m.fileId || "", time: m.time, mention: !!m.mention,
                    fromName: m.fromName || "", recalledByName: m.recalledByName || "",
                    originalFromName: m.originalFromName || "",
@@ -92488,12 +92893,23 @@ io.on('connection', function (socket) {
     log('RENAME_USER', { id: user.id, oldName: oldName, newName: newName });
   });
 
+  socket.on('sticker-list', function () {
+    var user = getUserBySocketId(socket.id);
+    if (!user) return;
+    socket.emit('sticker-updated', { stickers: persistentStickers[user.name] || [] });
+  });
+
   socket.on('sticker-upload', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user) return;
     if (!data || !data.dataUrl) return;
     if (String(data.dataUrl).length > 800000) {
       socket.emit('sticker-error', '表情包太大（请小于 500KB）');
+      return;
+    }
+    /* ★ 安全加固：仅允许图片 data URL，拒绝 SVG/HTML 等可执行内容 */
+    if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(String(data.dataUrl))) {
+      socket.emit('sticker-error', '仅支持 PNG/JPG/GIF/WebP 表情包');
       return;
     }
     var list = persistentStickers[user.name] || [];
@@ -92656,6 +93072,22 @@ socket.on('admin-stats-get', function (d) {
     console.error('❌ admin-stats-get 出错:', e.message);
     socket.emit('admin-stats-data', { ok: false, error: '统计生成失败: ' + e.message });
   }
+});
+
+/* ★ 安全中心：拉取当前用户的安全通知（未读数 + 列表） */
+socket.on('safety-notices-get', function (d) {
+  var uid = socket.data && socket.data.userId;
+  var me = getUserById(uid);
+  if (!me) { socket.emit('safety-notices-data', { ok:false, error:'未登录' }); return; }
+  var out = [];
+  for (var i = 0; i < safetyNotices.length; i++) {
+    var n = safetyNotices[i];
+    if (!n || String(n.userId) !== String(me.id)) continue;
+    out.push(n);
+  }
+  var unread = 0;
+  for (var j = 0; j < out.length; j++) if (!out[j].read) unread++;
+  socket.emit('safety-notices-data', { ok:true, list: out.slice(0, 100), unread: unread });
 });
 
 socket.on('group-set-perms', function (data) {
@@ -93341,11 +93773,25 @@ socket.on('private-message', function (data) {
     if (target.id === me.id || isFriend(me.id, target.id)) {
       if (typeof cb === 'function') cb({ ok:true, already:true }); return;
     }
+    /* ★ 安全加固：好友申请频率限制（每用户每分钟最多 10 次） */
+    if (!friendData._reqRate) friendData._reqRate = {};
+    var _rr = friendData._reqRate[me.id] || { ts: 0, n: 0 };
+    if (Date.now() - _rr.ts > 60000) { _rr.ts = Date.now(); _rr.n = 0; }
+    if (_rr.n >= 10) {
+      if (typeof cb === 'function') cb({ ok:false, error:'操作过于频繁，请稍后再试' });
+      return;
+    }
+    _rr.n++;
+    friendData._reqRate[me.id] = _rr;
     /* 自动同意（默认关） */
     if (friendData.autoAccept[target.id] === true) {
       addFriendPair(me.id, target.id);
       emitToUser(me.id, 'friend-added', { uid: target.id, name: target.name });
       emitToUser(target.id, 'friend-added', { uid: me.id, name: me.name });
+      var _fsAuto = friendSnapshot(me.id); _fsAuto.enabled = friendsEnabled();
+      emitToUser(me.id, 'friend-snapshot', _fsAuto);
+      var _fsTgt = friendSnapshot(target.id); _fsTgt.enabled = friendsEnabled();
+      emitToUser(target.id, 'friend-snapshot', _fsTgt);
       if (typeof cb === 'function') cb({ ok:true, autoAccepted:true });
       return;
     }
@@ -93373,8 +93819,13 @@ socket.on('private-message', function (data) {
     if (idx === -1) { if (typeof cb === 'function') cb({ ok:false, error:'申请不存在' }); return; }
     var other = getUserById(data.from);
     addFriendPair(me.id, data.from);
+    /* ★ 接受后移除该申请，避免「想加你为好友」一直残留 */
+    friendData.requests[me.id] = reqs.filter(function(x){ return !x || x.from !== data.from; });
+    saveFriends();
     if (other) {
       emitToUser(other.id, 'friend-added', { uid: me.id, name: me.name });
+      var _fsOther = friendSnapshot(other.id); _fsOther.enabled = friendsEnabled();
+      emitToUser(other.id, 'friend-snapshot', _fsOther);
     }
     var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
     emitToUser(me.id, 'friend-snapshot', _fs);
@@ -93425,6 +93876,8 @@ socket.on('private-message', function (data) {
     saveFriends();
     var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
     emitToUser(me.id, 'friend-snapshot', _fs);
+    var _fsPeer = friendSnapshot(data.uid); _fsPeer.enabled = friendsEnabled();
+    emitToUser(data.uid, 'friend-snapshot', _fsPeer);
     if (typeof cb === 'function') cb({ ok:true });
   });
 
@@ -94272,6 +94725,61 @@ socket.on('accept-group-invite', function (data) {
     });
   });
 
+  socket.on('qq-file-delete', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) return;
+    var files = group.files || [];
+    var idx = -1;
+    for (var i = 0; i < files.length; i++) {
+      if (files[i] && files[i].fileName === data.fileName && (files[i].uploader === user.id || group.owner === user.id || user.isAdmin)) { idx = i; break; }
+    }
+    if (idx === -1) { socket.emit('vote-error', '文件不存在或无权删除'); return; }
+    files.splice(idx, 1);
+    saveGroups();
+    group.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) io.to(u.socketId).emit('qq-file-updated', { groupId: group.id, files: group.files });
+    });
+  });
+  socket.on('qq-album-delete', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) return;
+    var albums = group.albums || [];
+    var idx = -1;
+    for (var i = 0; i < albums.length; i++) {
+      if (albums[i] && albums[i].fileName === data.fileName && (albums[i].uploader === user.id || group.owner === user.id || user.isAdmin)) { idx = i; break; }
+    }
+    if (idx === -1) { socket.emit('vote-error', '相册图片不存在或无权删除'); return; }
+    albums.splice(idx, 1);
+    saveGroups();
+    group.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) io.to(u.socketId).emit('qq-album-updated', { groupId: group.id, albums: group.albums });
+    });
+  });
+  socket.on('qq-vote-delete', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) return;
+    var votes = group.votes || [];
+    var idx = -1;
+    for (var i = 0; i < votes.length; i++) {
+      if (votes[i] && votes[i].voteId === data.voteId && (votes[i].creator === user.id || group.owner === user.id || user.isAdmin)) { idx = i; break; }
+    }
+    if (idx === -1) { socket.emit('vote-error', '投票不存在或无权删除'); return; }
+    votes.splice(idx, 1);
+    saveGroups();
+    group.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) io.to(u.socketId).emit('qq-vote-updated', { groupId: group.id, votes: group.votes });
+    });
+  });
+
   socket.on('qq-vote-create', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user || !data) return;
@@ -94303,6 +94811,20 @@ socket.on('accept-group-invite', function (data) {
       var u = getUserById(uid);
       if (u && u.online) io.to(u.socketId).emit('qq-vote-updated', { groupId: group.id, votes: group.votes });
     });
+    /* ★ 投票发起后在群消息中生成投票卡片 */
+    try {
+      var _vote = group.votes[group.votes.length - 1];
+      var _vKey = getHistoryKey('group', group.id);
+      var _vMsg = {
+        msgId: generateId(), from: user.id, fromName: user.name, to: group.id,
+        content: '', time: new Date().toLocaleString('zh-CN', { hour12: false }),
+        type: 'vote', voteId: _vote.voteId, question: _vote.question,
+        options: _vote.options, results: _vote.results, voters: _vote.voters,
+        groupId: group.id, recalled: false, recalledBy: null, readUsers: []
+      };
+      saveMessage('group', _vKey, _vMsg);
+      io.to('group:' + group.id).emit('group-message', _vMsg);
+    } catch (eVote) { console.warn('[vote] 投票卡片消息失败:', eVote && eVote.message); }
   });
 
   socket.on('qq-vote-submit', function (data) {
@@ -96115,6 +96637,10 @@ socket.on('call-media-state', function (data) {
     var k;
     for (k in messageHistory) {
       if (!messageHistory.hasOwnProperty(k)) continue;
+      if (_scope !== 'all' && _scope !== 'msg') {
+        if (k.indexOf('private_') === 0 && _scope !== 'private') continue;
+        if (k.indexOf('group_') === 0 && _scope !== 'group') continue;
+      }
       if (k.indexOf('private_') === 0) {
         var rest = k.substring(8);
         var idx = rest.indexOf('_');
@@ -96294,6 +96820,7 @@ socket.on('call-media-state', function (data) {
       reporterId: user.id,
       reporterName: user.name,
       targetUserId: targetUserId,
+      targetId: targetUserId, /* ★ 兼容字段：旧数据/其他端读取 targetId */
       targetName: targetName,
       targetType: targetType,
       msgId: msgId,
