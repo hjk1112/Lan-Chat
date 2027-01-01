@@ -1,4 +1,4 @@
-/* ===== 启动日志镜像：同时写入 files/server.log（不经 Tee，避免管道导致命令行 stdin 关闭） ===== */
+/* ===== 启动日志镜像：同时写入 files/server.log ===== */
 (function initLogMirror() {
   try {
     var fs0 = require('fs');
@@ -46,7 +46,7 @@
     }
     ['log', 'error', 'warn'].forEach(_wrap);
     setInterval(function () { ['log', 'error', 'warn'].forEach(_wrap); }, 2000);
-    try { _log.call(console, '📦 代码版本: 20261226-0255 · 群聊修复·公告·磁盘统计·终测'); } catch (e) {}
+    try { _log.call(console, '📦 代码版本: 20270101-0430 · 功能完善与体验优化·0.46.0'); } catch (e) {}
     function _crashLog(kind, err) {
       var msg = (err && (err.stack || err.message)) || String(err);
       try { fs0.appendFileSync(path0.join(logDir, 'crash.log'), Buffer.from('[' + new Date().toLocaleString('zh-CN', { hour12: false }) + '] ' + kind + '\n' + String(msg).slice(0, 4000) + '\n\n', 'utf8')); } catch (e) {}
@@ -74,7 +74,7 @@
     ['SIGINT', 'SIGTERM', 'SIGHUP'].forEach(function (sig) {
       process.on(sig, function () { _crashLog('收到信号 ' + sig, { note: '进入退出流程' }); });
     });
-    /* ★ 内存看门狗：15 秒采样；heap>700MB 告警，60 秒一条常规记录（排查登录后 OOM 闪退） */
+    /* 内存看门狗：15 秒采样；heap>700MB 告警，60 秒一条常规记录（排查登录后 OOM 闪退） */
     var _lastMemLog = 0;
     setInterval(function () {
       try {
@@ -90,15 +90,7 @@
   } catch (e) {}
 })();
 var BOOT_START = Date.now();
-/* ==================================================================
-   ★ DSH 扩展能力（P0/P1/P2/P3）—— 全部内联，单文件
-   P0: 配置中心 / 结构化日志轮转 / 启动自检 / 统一清理定时器
-   P1: SQLite 索引与全文检索 / 审计流水 / 备份回滚 / 证书管理 /
-       上传魔数校验 / CSRF Token / 登录防爆破 / CSP
-   P2: 离线队列 / 群公告待办 / 已读回执 / 多端同步 / 收藏标签 /
-       通话（局域网可用）
-   P3: /metrics / mDNS 发现 / Redis Adapter 抽象
-   ================================================================== */
+
 var DSH = {
   startedAt: Date.now(),
   thresholds: null,
@@ -121,7 +113,7 @@ var DSH = {
   initialized: false
 };
 
-/* ---------------- P0-E 阈值集中配置中心 ---------------- */
+/* ---------------- 阈值集中配置中心 ---------------- */
 var DSH_DEFAULTS = {
   logRetentionDays: 14, logRotateAfterDays: 7, logMaxBytes: 8 * 1024 * 1024,
   filestoreOrphanHours: 2, filestoreCleanupMinutes: 30,
@@ -187,7 +179,7 @@ function dshSetThreshold(key, val) {
   return true;
 }
 
-/* ---------------- P0-D 结构化日志 + 轮转 ---------------- */
+/* ---------------- 结构化日志 + 轮转 ---------------- */
 function dshLog(level, event, data) {
   try {
     if (!DSH.logDir) return;
@@ -247,14 +239,10 @@ function dshReadLogs(limit, level) {
   return out;
 }
 
-/* ---------------- P1 SQLite 索引 / 全文检索 / 审计存储 ----------------
-   主业务数据仍由原 JSON/Brotli 层负责（零迁移风险），
-   SQLite 只作为「全文检索索引 + 审计流水」的存储层。 */
+/* ---------------- SQLite 索引 / 全文检索 / 审计存储 ---------------- */
 function dshDbPath() { return path.join(DATA_DIR_EARLY, 'dsh_index.db'); }
 function dshInitDb() {
   try {
-    /* ★ 关闭 WAL：避免 files 目录出现 dsh_index.db-shm / -wal 附属文件（观感杂乱）。
-       启动时先清理旧 WAL 残留（此刻 db 尚未打开，可安全删除）。 */
     try {
       const _dp = dshDbPath();
       for (const _suf of ['-shm', '-wal', '-journal']) {
@@ -327,7 +315,7 @@ function dshSearch(q, limit) {
   } catch (e) { return { ok: false, error: e.message, results: [] }; }
 }
 
-/* ---------------- P1 审计流水 ---------------- */
+/* ---------------- 审计流水 ---------------- */
 function dshAudit(actor, action, target, detail, ip) {
   DSH.metrics.audits++;
   const rec = { ts: Date.now(), actor: actor, action: action, target: target || '', ip: ip || '', detail: detail || {} };
@@ -366,9 +354,7 @@ function dshPersist(key) {
   } catch (e) { dshLog('warn', 'state.persist.failed', { key: key, error: e.message }); }
 }
 
-/* ---------------- OpenSSL / 证书工具（Node 内置实现，无需外部 openssl.exe） ----------------
-   ★ 原实现依赖系统 PATH 中的 openssl.exe，未安装时证书天数/详情/SAN 校验/续期全部失效。
-     改用 Node 内置 crypto.X509Certificate 读取证书，selfsigned 生成证书，功能不再依赖外部命令。 */
+/* ---------------- OpenSSL / 证书工具（Node 内置实现） ---------------- */
 function _certRead() {
   try {
     var fsx = require('fs');
@@ -422,7 +408,7 @@ function _certGenerateSelfSignedTo(certPath, keyPath) {
 function _certGenerateSelfSigned() { return _certGenerateSelfSignedTo(CERT_FILE, KEY_FILE); }
 function _certGenerateSelfSignedEarly() { return _certGenerateSelfSignedTo(CERT_FILE_EARLY, KEY_FILE_EARLY); }
 
-/* ---------------- P0-B 启动自检 /health ---------------- */
+/* ---------------- 启动自检 /health ---------------- */
 function dshCertDaysLeft() {
   try {
     var x = _certRead();
@@ -431,7 +417,7 @@ function dshCertDaysLeft() {
     return isNaN(t) ? null : Math.round((t - Date.now()) / 86400000);
   } catch (e) { return null; }
 }
-/* ★ 清理持久化数据文件：purge <分类> [confirm]
+/* 清理持久化数据文件：purge <分类> [confirm]
    分类：all / messages / audit / logs / feedback / wallets / moments / backups / cache / temp
    危险操作：除 cache/temp/logs 外均需带 confirm 参数。 */
 function dshPurgeData(sub, rest) {
@@ -451,7 +437,7 @@ function dshPurgeData(sub, rest) {
     temp:     { desc: '临时文件（*.tmp / *.bak）', dyn: true, safe: true }
   };
 
-  /* ★ 统计某分类当前占用（文件数 + 字节） */
+  /* 统计某分类当前占用（文件数 + 字节） */
   function _scanCat(cat, cfg) {
     var cnt = 0, bytes = 0;
     function _scanPath(p) {
@@ -473,7 +459,7 @@ function dshPurgeData(sub, rest) {
         try {
           var row = DSH.db.prepare('SELECT COUNT(*) AS n FROM audit').get();
           cnt = row ? row.n : 0;
-          bytes = cnt * 200;   /* 估算：每条约 200 字节 */
+          bytes = cnt * 200;     /* 估算：每条约 200 字节 */
         } catch (e) {}
       } else if (cat === 'cache' || cat === 'temp') {
         try {
@@ -707,7 +693,7 @@ function dshStartupReport() {
   return h;
 }
 
-/* ---------------- P3 /metrics ---------------- */
+/* ---------------- /metrics ---------------- */
 function dshMetricsText() {
   const m = DSH.metrics, mem = process.memoryUsage();
   let conns = 0; try { conns = io.sockets.sockets.size; } catch (e) {}
@@ -735,10 +721,8 @@ function dshMetricsText() {
   return L.join('\n') + '\n';
 }
 
-/* ---------------- P0-C CI 静态扫描 ----------------
+/* ---------------- CI 静态扫描 ----------------
    用途：在 CI / 提交前拦截「未定义变量」「语法错误」这类事故
-   （历史事故：_csrfSameOrigin、pad2、_roScheduleWasActive 缺失，
-    以及客户端函数被误放进服务端作用域）。
    零外部依赖：语法检查用 new vm.Script；若本地装了 acorn，
    额外做作用域级未定义标识符分析。 */
 function dshStaticScan(opts) {
@@ -1024,7 +1008,7 @@ function dshStaticScan(opts) {
 }
 
 /* ---------------- cloudflared 隧道管理 ----------------
-   同目录自带 cloudflared.exe（36MB）。这里提供一条命令就能开隧道，
+   如同目录自带 cloudflared.exe（36MB）。这里提供一条命令就能开隧道，
    并把 cloudflared 注入的真实客户端 IP / cf-ray 头纳入既有安全链路。 */
 var DSH_TUNNEL = {
   proc: null, url: '', startedAt: 0, lastError: '', mode: ''
@@ -1059,7 +1043,7 @@ function dshTunnelStart(opts) {
     /* 命名隧道：需要用户先 cloudflared tunnel login + create */
     var name = String(opts.name || process.env.DSH_TUNNEL_NAME || '');
     if (!name) return { ok: false, error: '命名隧道需要隧道名' };
-    /* ★ 关键修复：命名隧道必须带 --url 指定本地服务，否则
+    /* 关键修复：命名隧道必须带 --url 指定本地服务，否则
        cloudflared 因无 ingress 规则对所有请求返回 503（表现为"访问不了"）。
        --url 是 tunnel 命令的全局选项，必须放在 run 子命令之前。 */
     args = ['tunnel', '--no-autoupdate','--protocol','quic','--edge-ip-version','4', '--no-tls-verify', '--url',
@@ -1071,7 +1055,7 @@ function dshTunnelStart(opts) {
     DSH_TUNNEL.proc = proc;
     DSH_TUNNEL.mode = mode;
     DSH_TUNNEL.startedAt = Date.now();
-    /* ★ 随服务端退出：服务端关闭/重启时自动结束隧道进程，避免残留占用 */
+    /* 随服务端退出：服务端关闭/重启时自动结束隧道进程，避免残留占用 */
     try {
       if (!DSH_TUNNEL._exitHook) {
         DSH_TUNNEL._exitHook = true;
@@ -1128,7 +1112,7 @@ function dshTunnelStop() {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
-/* ★ 隧道自启配置：写入 config，服务端下次启动自动拉起隧道 */
+/* 隧道自启配置：写入 config，服务端下次启动自动拉起隧道 */
 function dshSetAutoTunnel(mode, name) {
   try {
     config = config || {};
@@ -1183,9 +1167,9 @@ function dshTunnelSetupGuide() {
   console.log('  1) 打开 https://dash.cloudflare.com → 点「添加站点」');
   console.log('     输入 ' + dom + ' → 选免费计划 → 继续');
   console.log('  2) Cloudflare 会扫描现有 DNS 记录，确认后继续');
-  console.log('  3) 复制 Cloudflare 给的两个 NS 地址（形如');
+  console.log('  3) 复制 Cloudflare 给的两个 DNS 地址（形如');
   console.log('     xxx.ns.cloudflare.com / yyy.ns.cloudflare.com）');
-  console.log('  4) 到你买域名的地方（注册商）把该域名的 NS 改成上面两个');
+  console.log('  4) 到你买域名的地方（注册商）把该域名的 DNS 改成上面两个');
   console.log('  5) 等生效（几分钟～几小时），Cloudflare 邮件通知「站点已激活」');
   console.log('     ⚠️ 注意：要删掉旧的 A / AAAA 记录，否则会和隧道冲突');
   console.log('');
@@ -1218,7 +1202,7 @@ function dshTunnelSetupGuide() {
   console.log('    再到 Cloudflare 面板改 DNS 记录，重新执行准备 4、5');
 }
 
-/* ---------------- P1 上传魔数校验 ---------------- */
+/* ---------------- 上传魔数校验 ---------------- */
 var DSH_MAGIC = [
   { re: /^\.png$/i, sig: [[0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]] },
   { re: /^\.(jpg|jpeg)$/i, sig: [[0xFF, 0xD8, 0xFF]] },
@@ -1246,7 +1230,7 @@ function dshValidateMagic(buf, fileName) {
   return { ok: true, reason: 'unchecked-extension' };
 }
 
-/* ---------------- P1 备份 / 回滚 ---------------- */
+/* ---------------- 备份 / 回滚 ---------------- */
 function dshBackupDir() { return path.join(DATA_DIR_EARLY, 'backups'); }
 function dshBackupList() {
   try {
@@ -1304,10 +1288,10 @@ function dshRestore(name) {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
-/* ---------------- P1 证书重建 ---------------- */
+/* ---------------- 证书重建 ---------------- */
 function dshRenewCert() {
   try {
-    /* ★ 用 selfsigned（Node 内置实现）替代外部 openssl 命令，无需系统安装 openssl.exe */
+    /* 用 selfsigned（Node 内置实现）替代外部 openssl 命令，无需系统安装 openssl.exe */
     var r = _certGenerateSelfSigned();
     if (!r.ok) return { ok: false, error: r.error || '证书生成失败（selfsigned 异步，请重试）' };
     dshLog('info', 'cert.renewed', {});
@@ -1315,9 +1299,9 @@ function dshRenewCert() {
   } catch (e) { return { ok: false, error: e.message }; }
 }
 
-/* ---------------- P0-A 统一的 filestore 清理（3→1） ---------------- */
-/* ★ 内存优化：定期主动 GC（启动参数带 --expose-gc 时生效） */
-/* ★ 群权限检查：统一入口 */
+/* ---------------- 统一的 filestore 清理（3→1） ---------------- */
+/* 内存优化：定期主动 GC（启动参数带 --expose-gc 时生效） */
+/* 群权限检查：统一入口 */
 function groupPermAllowed(group, userId, permKey, defaultVal) {
   try {
     if (!group) return false;
@@ -1437,7 +1421,7 @@ function dshInit() {
     Math.max(5, dshT('filestoreCleanupMinutes')) * 60 * 1000));
   DSH.timers.push(setInterval(function () { try { dshIndexHistory(); } catch (e) {} },
     Math.max(1, dshT('archiveIndexMinutes')) * 60 * 1000));
-  /* ★ 深度内存/磁盘优化：每 6 小时对 SQLite 做增量 VACUUM，回收页碎片 */
+  /* 深度内存/磁盘优化：每 6 小时对 SQLite 做增量 VACUUM，回收页碎片 */
   DSH.timers.push(setInterval(function () {
     try {
       if (DSH.db) {
@@ -1447,7 +1431,7 @@ function dshInit() {
     } catch (e) {}
   }, 6 * 3600 * 1000));
   DSH.timers.push(setInterval(function () { try { dshRotateLogs(); } catch (e) {} }, 60 * 60 * 1000));
-  /* ★ 内存优化：每 10 分钟主动 GC 一次（需 --expose-gc） */
+  /* 内存优化：每 10 分钟主动 GC 一次（需 --expose-gc） */
   DSH.timers.push(setInterval(function () {
     try {
       var heapMB = process.memoryUsage().heapUsed / 1048576;
@@ -1464,8 +1448,6 @@ function dshInit() {
   }
   dshLog('info', 'dsh.initialized', { version: 'dsh-inline-1.0' });
 }
-
-
 
 /* 进程异常兜底 & 致命错误 3 分钟自动重启 */
 var _fatalErrorTimer = null;
@@ -1528,7 +1510,7 @@ if (!fsMod.existsSync(pathMod.join(__dirname, 'files'))) {
 if (!fsMod.existsSync(CERT_FILE_EARLY) || !fsMod.existsSync(KEY_FILE_EARLY)) {
   var _certOk = false;
 
-  /* ★ 统一走 _certGenerateSelfSigned（selfsigned，Node 内置实现，无需 openssl.exe）。
+  /* 统一走 _certGenerateSelfSigned（selfsigned，Node 内置实现，无需 openssl.exe）。
      如需外部 openssl 可用，可自行在 PATH 安装，但此处不再依赖。 */
   var _allIps = ['127.0.0.1'];
   try {
@@ -1621,7 +1603,7 @@ var __memMonitor = { history: [] };
 /* 启动清空内存日志，避免历史残留占内存 */
 try { __memMonitor.history.length = 0; } catch (e) {}
 
-/* ★ 全局日志语言与工具函数 */
+/* 全局日志语言与工具函数 */
 var SERVER_LANG = 'zh';
 function sysLog(level, zh, en) {
   var msg = (SERVER_LANG === 'en' && en) ? en : zh;
@@ -1630,7 +1612,7 @@ function sysLog(level, zh, en) {
   else console.log(msg);
 }
 
-/* ★ 日志防刷屏缓存与精简工具 */
+/* 日志防刷屏缓存与精简工具 */
 var _logThrottleMap = Object.create(null);
 var _logMergeMap = Object.create(null);
 var _logMergeCleanup = 0;
@@ -1686,7 +1668,7 @@ function formatLogData(data, lang) {
   return parts.join(' | ');
 }
 
-/* ★ Cloudflare Tunnel / 反向代理安全：
+/* Cloudflare Tunnel / 反向代理安全：
    - 默认不信任代理，避免攻击者伪造 X-Forwarded-For 绕过 IP 封禁
    - cloudflared 场景无需配置：它必注入 cf-ray 头，_getRealIp 自动取 CF-Connecting-IP
    - 若前面另有 nginx 等自建反代，设置 TRUSTED_PROXIES=127.0.0.1,::1 */
@@ -1707,7 +1689,7 @@ function formatLogData(data, lang) {
   }
 })();
 
-/* ★ 放行 PWA 和 Service Worker 必需文件 */
+/* 放行 PWA 和 Service Worker 必需文件 */
 app.use(function (req, res, next) {
   if (req.path === '/sw.js' || req.path === '/manifest.json') {
     return next();
@@ -1725,7 +1707,7 @@ app.use(function (req, res, next) {
 
 /*安全响应头增强（Security Headers+）*/
 app.use(function (req, res, next) {
-  /* ★ DSH P1 CSP：必须在 serveHtml 路由之前注册才能生效。
+  /* DSH P1 CSP：必须在 serveHtml 路由之前注册才能生效。
      使用 Report-Only + nonce，不破坏现有内联脚本。 */
   try {
     if (req.method === 'GET' || req.method === 'HEAD') {
@@ -1896,7 +1878,7 @@ var PAGE_NAMES = {
   '/music': '音乐库',
   '/notice': '公告页',
   '/privacy': '隐私政策',
-  '/yingyong': '引用',
+  '/yinyong': '引用',
 };
 
 function _clientIp(req) {
@@ -2260,62 +2242,6 @@ function _archiveLoadBefore(key, beforeMsgId, limit) {
   return all.slice(start, endIdx);
 }
 
-/* 一次性迁移：旧 .json.br → 新 .ndjson.gz，并修正乱序。
-   迁移同步执行（仅启动时一次），之后业务路径全部流式。 */
-(function _migrateArchivesOnce() {
-  try {
-    var _flag = path.join(HISTORY_ARCHIVE_DIR, '.migrated_ndjson_v1');
-    if (fs.existsSync(_flag)) return;
-    var _files = [];
-    try {
-      _files = fs.readdirSync(HISTORY_ARCHIVE_DIR).filter(function (f) {
-        return /\.json\.br$/.test(f);
-      });
-    } catch (e) {}
-    if (!_files.length) {
-      try { fs.writeFileSync(_flag, String(Date.now())); } catch (e) {}
-      return;
-    }
-    console.log('🛠️ 开始迁移 ' + _files.length + ' 个旧归档 → ndjson.gz ...');
-    var _ok = 0, _bad = 0;
-    for (var _i = 0; _i < _files.length; _i++) {
-      var _fname = _files[_i];
-      var _base = _fname.substring(0, _fname.length - '.json.br'.length);
-      var _oldPath = path.join(HISTORY_ARCHIVE_DIR, _fname);
-      var _newPath = path.join(HISTORY_ARCHIVE_DIR, _base + '.ndjson.gz');
-      var _cntPath = _newPath + '.cnt';
-      try {
-        var _raw = zlib.brotliDecompressSync(fs.readFileSync(_oldPath)).toString('utf8');
-        var _arr = JSON.parse(_raw);
-        if (!Array.isArray(_arr)) { _bad++; continue; }
-        _arr.sort(function (x, y) {
-          var tx = (x && typeof x.ts === 'number') ? x.ts : 0;
-          var ty = (y && typeof y.ts === 'number') ? y.ts : 0;
-          return tx - ty;
-        });
-        var _lines = '';
-        for (var _j = 0; _j < _arr.length; _j++) {
-          try { _lines += JSON.stringify(_arr[_j]) + '\n'; } catch (e2) {}
-        }
-        var _gz = zlib.gzipSync(Buffer.from(_lines, 'utf8'), { level: 6 });
-        var _tmp = _newPath + '.tmp';
-        fs.writeFileSync(_tmp, _gz);
-        fs.renameSync(_tmp, _newPath);
-        try { fs.writeFileSync(_cntPath, String(_arr.length)); } catch (e3) {}
-        try { fs.unlinkSync(_oldPath); } catch (e4) {}
-        _ok++;
-      } catch (e) {
-        _bad++;
-        console.warn('⚠️ 迁移失败:', _fname, e.message);
-      }
-    }
-    try { fs.writeFileSync(_flag, String(Date.now())); } catch (e) {}
-    console.log('🛠️ 归档迁移完成：成功 ' + _ok + ' / 失败 ' + _bad);
-  } catch (e) {
-    console.warn('⚠️ 归档迁移异常:', e.message);
-  }
-})();
-
 /* 启动时把已存在的超大会话一次性归档 */
 function _initialArchiveMigration() {
   try {
@@ -2342,7 +2268,7 @@ function _initialArchiveMigration() {
 }
 
 /* ★ 优化：降低至 128KB，几乎把所有图片/音频都剥离到硬盘，大幅降低 Node 内存占用 */
-var FILE_STORE_THRESHOLD = 128 * 1024; 
+var FILE_STORE_THRESHOLD = 128 * 1024;
 
 // 定期按 LRU 清理超出配额的用户的文件
 setInterval(function() {
@@ -2629,9 +2555,6 @@ try {
   const { ExpressPeerServer } = require('peer');
   peerServer = ExpressPeerServer(server, {
     debug: false,
-    /* ★ DSH 通话修复 R3：peer 1.0.2 内部会再拼一次 options.path，
-       与外层 app.use('/peerjs') 组合成 /peerjs/peerjs/... 导致客户端 404。
-       改为 path:'/' 后与客户端 path:'/peerjs' 对齐。 */
     path: '/',
     allow_discovery: true,
     proxied: true
@@ -2642,7 +2565,6 @@ try {
   console.error('⚠️ peer 模块未安装，请运行 npm install peer');
 }
 
-/* ★ 修复：隧道/反向代理下 socket 反复断开 */
 server.keepAliveTimeout = 120000;
 server.headersTimeout = 125000;
 const io = new Server(server, {
@@ -2681,6 +2603,30 @@ var F_BURN = path.join(DATA_DIR, 'burn.json');
 var F_RISK_EVENTS = path.join(DATA_DIR, 'risk_events.json');
 var F_RISK_CONFIG = path.join(DATA_DIR, 'risk_control.json');
 var F_REPORTS = path.join(DATA_DIR, 'reports.json');
+/* ★ 安全中心通知（处罚/举报结果）持久化 */
+var F_SAFETY = path.join(DATA_DIR, 'safety_notices.json');
+var safetyNotices = loadJSON(F_SAFETY, []);
+if (!Array.isArray(safetyNotices)) safetyNotices = [];
+function saveSafetyNotices() { saveJSON(F_SAFETY, safetyNotices.slice(0, 500)); }
+function addSafetyNotice(userId, card) {
+  try {
+    if (!userId || !card) return;
+    var rec = {
+      id: card.id || ('safe_' + Date.now().toString(36)),
+      userId: String(userId),
+      kind: card.safetyKind || 'warn',
+      title: card.title || '安全提醒',
+      subtitle: card.subtitle || '安全中心',
+      body: card.body || '',
+      reportId: card.reportId || '',
+      time: Date.now(),
+      read: false
+    };
+    safetyNotices.unshift(rec);
+    if (safetyNotices.length > 500) safetyNotices.length = 500;
+    saveSafetyNotices();
+  } catch (e) { console.warn('[safety] 记录失败:', e && e.message); }
+}
 
 var MAX_TEXT_LEN = 10000;                     /* 单条文本消息字符上限 */
 var MAX_FILE_DATA_LEN = 1.2e8;                /* base64 fileData 字符上限（≈ 90MB 原始） */
@@ -2784,7 +2730,7 @@ function _extractIpFromHeaders(headers, fallback, remoteIp) {
     var directIp = _agNormIp(remoteIp || fallback || 'unknown');
 
     if (headers && typeof headers === 'object') {
-      /* ★ 优先级 1：请求来自 loopback 且带 cf-ray → 必是 cloudflared 转发
+      /* 请求来自 loopback 且带 cf-ray → 必是 cloudflared 转发
          此时 cf-connecting-ip 由 Cloudflare 边缘注入，客户端无法伪造 */
       var _cfRay = headers['cf-ray'];
       var _cfIpH = headers['cf-connecting-ip'];
@@ -2795,7 +2741,7 @@ function _extractIpFromHeaders(headers, fallback, remoteIp) {
         if (_cfNorm && _cfNorm !== 'unknown') return _cfNorm;
       }
 
-      /* ★ 优先级 2：请求来自受信代理（TRUSTED_PROXIES）时信任转发头 */
+      /* 请求来自受信代理（TRUSTED_PROXIES）时信任转发头 */
       if (TRUSTED_PROXIES && _isTrustedProxy(directIp)) {
         var xff = headers['x-forwarded-for'];
         if (xff && typeof xff === 'string') {
@@ -3996,12 +3942,12 @@ function _flushPendingWrites() {
           console.error('⚠️ 写入失败:', path.basename(t.file), we.message);
         }
       }
-      /* ★ 唯一的推进点，无论在成功/失败分支都必须调用 */
+      /* 唯一的推进点，无论在成功/失败分支都必须调用 */
       setImmediate(step);
     });
   }
 
-  /* ★ 只启动一次，后续完全由异步回调驱动 */
+  /* 只启动一次，后续完全由异步回调驱动 */
   setImmediate(step);
 }
 
@@ -4194,14 +4140,10 @@ var RO_LOGIN_WINDOW_MS = 10 * 60 * 1000;   /* 10 分钟窗口 */
 var RO_LOGIN_MAX_ATTEMPTS = 5;             /* 窗口内最多 5 次 */
 var _roLoginRate = {};                     /* ip -> [timestamp, ...] */
 
-/* ★ 修复：readonly schedule 命令用到的「上次是否处于定时区间」状态标记。
-   原先缺失声明，首次读取 !_roScheduleWasActive 会抛 ReferenceError。 */
 var _roScheduleWasActive = false;
 /* ★ 临时强制关闭开关（不持久化，重启自动失效）：压制调度器重算，规则/手动标记全部保留 */
 var _roForceOff = false;
 
-/* ★ 修复：服务端日期工具。HTML 模板字符串里那个同名 pad2 只是字符串内容，
-   服务端作用域必须单独定义，否则 date 型定时只读规则会抛 pad2 is not defined。 */
 function pad2(n) { return (n < 10 ? '0' : '') + n; }
 
 function _roParseHM(s) {
@@ -4345,10 +4287,7 @@ app.use(function readOnlyHttpGuard(req, res, next) {
   });
 });
 
-/* ============================================================
-   Web Push 离线推送（web-push + VAPID）
-   注意：必须放在 DATA_DIR_EARLY / loadJSON / saveJSONNow 定义之后
-   ============================================================ */
+/* Web Push 离线推送（web-push + VAPID） */
 let webpush = null;
 try {
   webpush = require('web-push');
@@ -4357,7 +4296,7 @@ try {
 }
 
 var F_PUSH_SUBS = path.join(DATA_DIR_EARLY, 'push_subscriptions.json');
-var pushSubscriptions = loadJSON(F_PUSH_SUBS, {}); // { userId: [subscription, ...] }
+var pushSubscriptions = loadJSON(F_PUSH_SUBS, {});
 var VAPID_PUBLIC_KEY = '';
 var VAPID_PRIVATE_KEY = '';
 
@@ -4487,7 +4426,7 @@ var uidCounter = 0;
         if (before !== after) { saveJSONNow(base, obj); migrated++; }
       } catch (eF) {}
     }
-    /* ★ map 用「新→旧」另存一份，避免后续任何替换破坏原始映射 */
+    /* map 用「新→旧」另存一份，避免后续任何替换破坏原始映射 */
     var reverseMap = {};
     for (var _ok0 in uidMap) if (uidMap.hasOwnProperty(_ok0)) reverseMap[uidMap[_ok0]] = _ok0;
     saveJSONNow(F_UID_MIGRATED, { done: true, at: Date.now(), count: entries.length, files: migrated, map: uidMap, originalMap: reverseMap });
@@ -4499,7 +4438,7 @@ var messageHistory = loadJSON(F_HISTORY, {});
 /* 会话消息 msgId 索引（内存用，不持久化）：WeakMap<historyArray, Set<msgId>> */
 var _historyIndex = new WeakMap();
 
-/* ★ 历史数据加载完成后再执行超大会话归档（修复执行时机） */
+/* 历史数据加载完成后再执行超大会话归档（修复执行时机） */
 try { _initialArchiveMigration(); } catch (e) {
   console.warn('⚠️ 初始归档异常:', e && e.message);
 }
@@ -5695,8 +5634,6 @@ function pushWxPayNotice(userId, content, opts) {
       noticeIcon: (opts && opts.icon) || '💳'
     };
     saveMessage('private', key, msg);
-    /* ★ 修复：聊天支付会话消息无限累积。写入后按类型裁剪，只保留最近若干条。
-       抢红包类保留 20 条，其它支付通知保留 30 条（不删除普通聊天消息）。 */
     try {
       var _nt = (opts && opts.type) || 'info';
       var _keep = (_nt === 'redpacket-grab' || _nt === 'redpacket') ? 20 : 30;
@@ -5949,7 +5886,7 @@ function pushExpResult(socket, expRes, reason) {
 var _DEFAULT_PAT_TEMPLATE = { pre: '拍', mid: '拍', suf: '' };
 
 /* 服务端：判断是否系统内置账号（与客户端同名函数逻辑保持一致） */
-/* ★ 旧系统用户 uid 兼容映射（历史聊天记录中可能仍含 wx_team / wx_pay） */
+/* 旧系统用户 uid 兼容映射（历史聊天记录中可能仍含 wx_team / wx_pay） */
 function normSysUid(id) {
   if (id === 'wx_team') return 'sys_team';
   if (id === 'wx_pay') return 'sys_pay';
@@ -6097,7 +6034,7 @@ var MAX_GROUP_CALL_PARTICIPANTS = 6;
     }
   }
 
-  /* ★ 全站共同聊天群：固定 gid，成员为全站用户，不可退出/解散，默认免打扰 */
+  /* 全站共同聊天群：固定 gid，成员为全站用户，不可退出/解散，默认免打扰 */
   (function ensureGlobalChatGroup() {
     var GID = 'global_chat';
     var allMembers = new Set(['sys_team', 'sys_pay', 'SYSTEM']);
@@ -6407,7 +6344,7 @@ var _scheduledTimer = setInterval(function () {
             };
             if (task.type === 'group') {
               var grp = getGroupById(task.target);
-              if (grp) {
+              if (grp && grp.members && grp.members.has(uid)) {
                 msg.groupId = task.target;
                 var gkey = getHistoryKey('group', task.target);
                 saveMessage('group', gkey, msg);
@@ -6418,6 +6355,13 @@ var _scheduledTimer = setInterval(function () {
               }
             } else {
               var peer = getUserById(task.target);
+              /* ★ 定时消息同样遵守好友体系与拉黑规则 */
+              if (peer && (typeof isBlockedUser === 'function' && isBlockedUser(uid, peer.id))) {
+                list.splice(i, 1); anyChanged = true; continue;
+              }
+              if (peer && friendsEnabled() && typeof isFriend === 'function' && !isFriend(uid, peer.id)) {
+                list.splice(i, 1); anyChanged = true; continue;
+              }
               if (peer) {
                 var pkey = getHistoryKey('private', uid, task.target);
                 saveMessage('private', pkey, msg);
@@ -6439,7 +6383,7 @@ var _scheduledTimer = setInterval(function () {
   } catch (e) {
     console.error('❌ 定时消息调度器错误:', e.message);
   }
-}, 1000);
+}, 2000);
 
 function matchAutoReply(userId, text) {
   if (!text || typeof text !== 'string') return null;
@@ -6466,8 +6410,7 @@ function matchAutoReply(userId, text) {
   return null;
 }
 
-/* ★ 群通知：仅群主可见的成员进出群提示 */
-/* ★ 微信风格系统消息：成员进群/退群写入群历史并广播给所有成员 */
+/* 微信风格系统消息：成员进群/退群写入群历史并广播给所有成员 */
 function pushGroupSystemMessage(groupId, text, kind) {
   try {
     var g = getGroupById(groupId);
@@ -6923,11 +6866,6 @@ function buildIceServers() {
 
 /* 下发给客户端的统一「通话配置」 */
 function buildCallConfig() {
-  /* ★ DSH 通话修复：局域网无外网时，buildIceServers() 在旧版本里会返回空数组，
-     但客户端硬编码的 CALL_ICE_SERVERS 仍包含 Google STUN，导致 ICE 收集卡死、
-     通话永远连不上。这里明确下发 lan 模式 + 空 ICE（纯 host candidate 直连），
-     并让客户端据此切到内置 PeerServer（/peerjs），不依赖任何公网服务。 */
-  /* 强制单模式：不再因外网探测结果在通话中途翻转 */
   var usePeerJS = false;
   var ice = dshIceServers();
   return {
@@ -6980,7 +6918,6 @@ setTimeout(function () {
 }, 3000);
 
 function looksLikeSha256Hex(s) {
-  /* ★ 修复：部分设备 crypto.subtle 输出大写十六进制，必须大小写不敏感 */
   return typeof s === 'string' && /^[0-9a-f]{64}$/i.test(s);
 }
 function genVerifyCode() {
@@ -7115,7 +7052,7 @@ function _rejectWithRestriction(socket, action, eventName) {
 }
 function getGroupById(gid) { return groupMap.get(gid) || null; }
 
-/* ===== ★ 好友体系（v0.49.0） =====
+/* ===== ★ 好友体系（v0.46.0） =====
    数据：files/friends.json { lists, requests, autoAccept }
    兼容：旧版本双方已有私聊记录即视为好友；系统用户不受限制。 */
 var F_FRIENDS = path.join(DATA_DIR, 'friends.json');
@@ -7128,39 +7065,7 @@ if (!friendData.autoAccept || typeof friendData.autoAccept !== 'object') friendD
 if (typeof friendData.enabled !== 'boolean') friendData.enabled = true;
 function friendsEnabled() { return friendData.enabled !== false; }
 function saveFriends() { saveJSONNow(F_FRIENDS, friendData); }
-/* ★ 仅本次旧版兼容迁移：一次性把「有头像用户」互相设为好友（已迁移过则不再执行）。
-   排除：无头像用户（其中 0695998194 / 5847362941 与系统用户仍保留好友关系不受此限）、系统用户。 */
-(function migrateLegacyFriendsOnce() {
-  if (friendData.legacyMigrated === true) return;
-  friendData.legacyMigrated = true;
-  try {
-    var _ids = [];
-    for (var _n in persistentUsers) {
-      if (!persistentUsers.hasOwnProperty(_n)) continue;
-      var _r = persistentUsers[_n];
-      if (!_r || !_r.id) continue;
-      var _av = (_r.profile && _r.profile.avatar) ||
-        (persistentProfiles && persistentProfiles[_r.name] && persistentProfiles[_r.name].avatar) ||
-        (persistentProfiles && persistentProfiles[_r.id] && persistentProfiles[_r.id].avatar) || '';
-      _ids.push({ id: String(_r.id), avatar: !!_av });
-    }
-    for (var i = 0; i < _ids.length; i++) {
-      for (var j = i + 1; j < _ids.length; j++) {
-        var a = _ids[i], b = _ids[j];
-        if (isSystemUserId(a.id) || isSystemUserId(b.id)) continue;
-        /* 无头像用户不自动互加；但 0695998194 / 5847362941 例外仍按头像规则外的白名单处理 */
-        var _white = { '0695998194': true, '5847362941': true };
-        if (!a.avatar && !_white[a.id]) continue;
-        if (!b.avatar && !_white[b.id]) continue;
-        var la = _fList(a.id), lb = _fList(b.id);
-        if (la.indexOf(b.id) === -1) la.push(b.id);
-        if (lb.indexOf(a.id) === -1) lb.push(a.id);
-      }
-    }
-    saveFriends();
-    console.log('🤝 已完成一次性旧版好友兼容迁移');
-  } catch (e) {}
-})();
+
 function _fList(uid) {
   if (!Array.isArray(friendData.lists[uid])) friendData.lists[uid] = [];
   return friendData.lists[uid];
@@ -7265,8 +7170,6 @@ function saveMessage(type, key, msg) {
 /* 剥离超大 fileData，客户端按需拉取 */
 function _stripFileData(msg) {
   if (!msg || typeof msg !== 'object') return msg;
-
-  // ★ 关键修复：只返回副本，不修改 messageHistory 原对象
   //   原代码直接给原 msg 添加 _needsFetch 字段，会被后续
   //   scheduleSaveHistory / saveHistoryNow 持久化到磁盘
   if (msg.fileId && !msg.fileData) {
@@ -7978,13 +7881,12 @@ function log(type, data) {
   var enType = typeMapEn[type] || type;
   var detail = formatLogData(data, SERVER_LANG);
 
-  // ★ 合并继承旧账号：如果类型是 LOGIN_RESUME，可以不打，因为 login-success 已经带了 resumed 标识
+  // 合并继承旧账号：如果类型是 LOGIN_RESUME，可以不打，因为 login-success 已经带了 resumed 标识
   if (type === 'LOGIN_RESUME') {
     return; // 直接拦截，不再输出第二行冗余日志
   }
 
-  /* ★ 短时相同日志合并：10 秒内同类型同 IP 的连接/断开日志累加计数，
-     只在窗口内打印第一条并带 ×N，窗口结束重置，避免重连刷屏（有效缓解重连日志风暴） */
+  /* 短时相同日志合并 */
   var _mergeTypes = { CONNECTION: 1, DISCONNECT: 1, LOGIN_SUCCESS: 1 };
   var _mergeKey = null;
   if (_mergeTypes[type]) {
@@ -10658,6 +10560,22 @@ html.is-pc .mobile-group-manage-btn{ display:none !important; }
 .msg-edit-btn:hover{filter:brightness(.94)}
 .msg-edit-save{background:var(--bg-btn-primary);color:#fff}
 .msg-edit-cancel{background:var(--border-input);color:var(--text-primary)}
+/* ★ 群投票卡片 */
+.vote-card{max-width:340px;border-radius:12px;overflow:hidden;background:var(--bg-input,#fff);border:1px solid var(--border-input);box-shadow:0 2px 10px rgba(0,0,0,.06)}
+.vote-card .vc-head{padding:12px 14px;background:linear-gradient(135deg,#e8f4ff,#f4faff);border-bottom:1px solid var(--border-input);font-weight:700;font-size:14.5px;line-height:1.5;color:var(--text-primary);white-space:pre-wrap}
+.vote-card .vc-opts{padding:8px 14px 10px}
+.vote-card .vc-opt{position:relative;display:flex;align-items:center;gap:8px;padding:6px 8px;margin-bottom:6px;border-radius:8px;background:rgba(0,0,0,.03);font-size:13px;cursor:pointer;overflow:hidden}
+.vote-card .vc-opt:hover{border:1px solid rgba(7,193,96,.4)}
+.vote-card .vc-opt>span[style*="width"]{position:absolute;left:0;top:0;bottom:0;background:rgba(7,193,96,.16);border-radius:8px;transition:width .3s ease}
+.vote-card .vc-meta{padding:0 14px 8px;font-size:11.5px;color:var(--text-muted)}
+.vote-card .vc-opt .vc-pct{margin-left:auto;font-size:12px;color:var(--text-muted);font-variant-numeric:tabular-nums}
+.vote-card .vc-opt .vc-bar{position:absolute;left:0;top:0;bottom:0;border-radius:8px;background:rgba(7,193,96,.16);z-index:0}
+.vote-card .vc-opt>span{position:relative;z-index:1}
+.vote-card .vc-foot{padding:8px 14px;border-top:1px solid var(--border-input);font-size:11.5px;color:var(--text-muted);display:flex;justify-content:space-between;align-items:center}
+.vote-card .vc-btn{padding:4px 12px;border:0;border-radius:14px;background:var(--bg-btn-primary,#07c160);color:#fff;font-size:12px;cursor:pointer;font-family:inherit}
+/* ★ 举报理由卡片 */
+.report-reason-card.selected{border-color:#e53935 !important;background:rgba(229,57,53,.08) !important}
+.report-reason-card:hover{border-color:rgba(229,57,53,.4)}
 .msg-edited-tag{
   display:inline-block;font-size:11px;color:var(--text-muted);
   margin-top:3px;font-style:italic;opacity:.75;
@@ -14471,30 +14389,24 @@ html.is-mobile #profileModal .profile-card {
     text-align: center;
     margin: 0;
   }
-  .settings-panel .settings-close-x,
-  .wallet-card .wallet-close,
+  /* ★ 修复关于面板排版：关闭按钮原被改成左侧居中且 font-size:0（空白圆圈），改回右上角 × */
   .about-close-x {
-    position: absolute;
-    left: 8px;
-    top: 50%;
-    transform: translateY(-50%);
-    width: 36px;
-    height: 36px;
-    min-width: 36px;
-    padding: 0;
+    position: absolute !important;
+    left: auto !important;
+    top: 10px !important;
+    right: 12px !important;
+    transform: none !important;
+    width: 32px !important;
+    height: 32px !important;
+    min-width: 32px !important;
+    padding: 0 !important;
     border-radius: 50%;
     background: transparent;
-    font-size: 0;
+    font-size: 22px !important;
+    line-height: 1;
     display: inline-flex;
     align-items: center;
     justify-content: center;
-  }
-  .settings-panel .settings-close-x::before,
-  .wallet-card .wallet-close::before {
-    content: '‹';
-    font-size: 28px;
-    font-weight: 300;
-    transform: translateY(-2px);
   }
   .settings-content-scroll,
   .wallet-card .wallet-panel,
@@ -16422,8 +16334,8 @@ html.is-mobile .settings-panel .btn-cancel {
   animation:updateBannerSlideIn .4s cubic-bezier(.16,1,.3,1);
 }
 @keyframes updateBannerSlideIn{
-  from{opacity:0;transform:translateX(-50%) translateY(-30px)}
-  to{opacity:1;transform:translateX(-50%) translateY(0)}
+  from{opacity:0;transform:translateY(-20px)}
+  to{opacity:1;transform:translateY(0)}
 }
 .update-banner .update-banner-icon{
   font-size:18px;
@@ -16508,11 +16420,13 @@ html.is-watch .update-banner .update-banner-icon{font-size:14px}
 html.is-watch .update-banner .update-banner-btn{font-size:11px;padding:3px 8px}
 
 .concurrent-banner{
+  /* ★ 多设备登录提示常驻在联系人栏（侧栏）顶部，不遮挡聊天区 */
   position:fixed;
-  top:14px;
-  left:50%;
-  transform:translateX(-50%) translateY(-30px);
-  display:none;
+  top:calc(var(--header-height, 56px) + env(safe-area-inset-top, 0px));
+  left:8px;
+  width:calc(var(--sidebar-width, 280px) - 16px);
+  max-width:calc(100vw - 16px);
+  transform:none;
   align-items:center;
   gap:10px;
   padding:10px 16px;
@@ -16533,7 +16447,7 @@ html.is-watch .update-banner .update-banner-btn{font-size:11px;padding:3px 8px}
 .concurrent-banner.show{
   display:flex;
   opacity:1;
-  transform:translateX(-50%) translateY(0);
+  transform:none;
   animation:concurrentBannerSlideIn .4s cubic-bezier(.16,1,.3,1);
 }
 @keyframes concurrentBannerSlideIn{
@@ -16595,6 +16509,7 @@ html.is-watch .update-banner .update-banner-btn{font-size:11px;padding:3px 8px}
 }
 @media (max-width:480px){
   .concurrent-banner{
+    top:calc(var(--header-height, 56px) + 6px + env(safe-area-inset-top, 0px)) !important;
     left:12px;
     right:12px;
     transform:translateY(-30px);
@@ -21932,6 +21847,12 @@ html.gsp-anim-off .group-side-panel .gsp-member:hover {
   .signin-cal-box{ width:100vw !important; max-width:100vw !important;
     height:100vh; height:100dvh; max-height:100vh; max-height:100dvh;
     border-radius:0 !important; }
+  /* ★ 修复移动端签到日历排版：modal-box padding:0 导致内容贴边 */
+  .signin-cal-box > .sc-stats{ margin:14px 14px 10px !important; }
+  .signin-cal-box > .sc-nav{ margin:0 14px 10px !important; }
+  .signin-cal-box > .sc-weekdays{ margin:0 14px 4px !important; }
+  .signin-cal-box > .sc-grid{ margin:0 14px !important; }
+  .signin-cal-box > .modal-actions{ padding:12px 14px calc(14px + env(safe-area-inset-bottom, 0px)) !important; }
   .sc-stat-num{ font-size:19px; }
   .sc-stat-label{ font-size:11px; }
   .sc-cell{ font-size:12.5px; min-height:32px; border-radius:8px; }
@@ -29488,6 +29409,7 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
     </div>
     <div class="user-info">
       <span class="nickname" id="headerNickname">未登录</span>
+      <button type="button" class="online-count" id="safetyCenterBtn" style="position:relative;border:1px solid rgba(30,136,229,.4);background:rgba(30,136,229,.12);color:#1e88e5;" title="安全中心">🛡️ 安全中心<span id="safetyUnreadDot" style="display:none;position:absolute;top:-5px;right:-5px;background:#f04;color:#fff;border-radius:9px;font-size:10px;min-width:16px;padding:0 4px;line-height:16px;text-align:center;font-weight:700;">0</span></button>
       <button type="button" class="online-count" id="onlineCount" style="position:relative;"
               data-i18n-title="onlineCountTitle"
               title="查看全部用户">🟢 0人在线<span id="friendReqDot" style="display:none;position:absolute;top:-5px;right:-5px;background:#f04;color:#fff;border-radius:9px;font-size:10px;min-width:16px;padding:0 4px;line-height:16px;text-align:center;font-weight:700;">0</span></button>
@@ -29534,7 +29456,8 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
         <span class="mobile-sidebar-title" data-i18n="appTitle" style="order:1;text-align:left;">局域网·聊天</span>
         <button class="mobile-sidebar-search" id="mobileGlobalSearchBtn"
                 type="button" title="全局搜索" aria-label="全局搜索">🔍</button>
-        <button class="mobile-sidebar-newgroup" id="sidebarFriendsBtn" type="button" title="好友" aria-label="好友" style="order:2;background:rgba(7,193,96,.16);box-shadow:none;position:relative;">👥<span id="mobileFriendsBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
+        <button class="mobile-sidebar-newgroup" id="sidebarOnlineUsersBtn" type="button" title="全部用户" aria-label="全部用户" style="order:2;background:rgba(30,136,229,.16);box-shadow:none;">👥</button>
+      <button class="mobile-sidebar-newgroup" id="sidebarFriendsBtn" type="button" title="好友" aria-label="好友" style="order:2;background:rgba(7,193,96,.16);box-shadow:none;position:relative;">👥<span id="mobileFriendsBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
         <button class="mobile-sidebar-newgroup" id="sidebarInvitesBtn"
                 type="button" title="邀你进群" aria-label="邀你进群" style="order:2;background:rgba(30,136,229,.16);box-shadow:none;">📨<span id="mobileInvitesBadge" style="display:none;position:absolute;top:-4px;right:-4px;background:#f04;color:#fff;border-radius:8px;font-size:10px;min-width:15px;text-align:center;">0</span></button>
         <button class="mobile-sidebar-newgroup" id="sidebarNewGroupBtn"
@@ -29549,6 +29472,7 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
       <button class="create-group-btn" id="createGroupBtn">➕ 创建群聊</button>
       <button class="refresh-contacts-btn" id="refreshContactsBtn">🔄 刷新联系人</button>
       <button class="refresh-contacts-btn" id="groupInvitesBtn" style="background:rgba(30,136,229,.12);border-color:rgba(30,136,229,.4);">📨 邀你进群</button>
+      <button class="refresh-contacts-btn" id="sidebarAllUsersBtn" style="background:rgba(30,136,229,.12);border-color:rgba(30,136,229,.4);">👥 全部用户</button>
       <div class="section-title">👤 私聊</div>
       <div id="privateList"></div>
       <div class="section-title">👥 群聊</div>
@@ -30007,9 +29931,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
 <div class="modal-overlay" id="adminModal">
   <div class="modal-box" style="width:500px;max-width:95%;">
     <h3 data-i18n="adminPanelTitle">⚙️ 管理员面板</h3>
+    <div style="margin-bottom:10px;"><a href="/adminstats" target="_blank" style="display:inline-block;padding:6px 14px;border-radius:10px;background:var(--bg-btn-primary,#07c160);color:#fff;text-decoration:none;font-size:13px;">📊 全服统计界面</a></div>
     <div style="display:flex;gap:6px;margin-bottom:10px;flex-wrap:wrap;">
       <button type="button" class="btn-cancel" id="adminTabUsers" style="padding:5px 14px;font-weight:600;">👥 用户</button>
-      <button type="button" class="btn-cancel" id="adminTabStats" style="padding:5px 14px;">📊 统计</button>
+      <a href="/adminstats" target="_blank" class="btn-cancel" style="padding:5px 14px;text-decoration:none;display:inline-block;">📊 统计</a>
       <button type="button" class="btn-cancel" id="adminTabApplies" style="padding:5px 14px;">📨 入群申请</button>
     </div>
     <div id="adminStatsPanel" style="display:none;margin-bottom:12px;"></div>
@@ -30206,12 +30131,12 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
     <h3 style="margin:0 0 10px;display:flex;align-items:center;gap:8px;">👥 好友
       <span id="frReqBadge" style="display:none;background:#f04;color:#fff;border-radius:9px;font-size:11px;padding:0 6px;line-height:17px;">0</span>
     </h3>
-    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;">
-      <label style="display:flex;align-items:center;gap:4px;cursor:pointer;"><input type="checkbox" id="frAutoAccept"> 自动同意好友申请（默认关）</label>
-      <button type="button" id="frTabFriends" style="margin-left:auto;padding:4px 10px;border:1px solid #07c160;border-radius:10px;background:rgba(7,193,96,.12);color:#07c160;cursor:pointer;">好友</button>
-      <button type="button" id="frTabRequests" style="padding:4px 10px;border:1px solid #1e88e5;border-radius:10px;background:transparent;color:#1e88e5;cursor:pointer;">想加你为好友</button>
-      <button type="button" id="frTabAll" style="padding:4px 10px;border:1px solid #888;border-radius:10px;background:transparent;color:var(--text-muted);cursor:pointer;">全站用户</button>
+    <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:8px;font-size:12px;align-items:center;">
+      <button type="button" id="frTabFriends" style="flex:1 1 0;min-width:0;padding:6px 8px;border:1px solid #07c160;border-radius:10px;background:rgba(7,193,96,.12);color:#07c160;cursor:pointer;white-space:nowrap;font-family:inherit;font-size:12px;">好友</button>
+      <button type="button" id="frTabRequests" style="flex:1 1 0;min-width:0;padding:6px 8px;border:1px solid #1e88e5;border-radius:10px;background:transparent;color:#1e88e5;cursor:pointer;white-space:nowrap;font-family:inherit;font-size:12px;">想加你为好友<span id="frReqBadge2" style="display:none;background:#f04;color:#fff;border-radius:9px;font-size:10px;padding:0 5px;line-height:15px;margin-left:3px;vertical-align:1px;">0</span></button>
+      <button type="button" id="frTabAll" style="flex:1 1 0;min-width:0;padding:6px 8px;border:1px solid #888;border-radius:10px;background:transparent;color:var(--text-muted);cursor:pointer;white-space:nowrap;font-family:inherit;font-size:12px;">全部用户</button>
     </div>
+    <label style="display:flex;align-items:center;gap:5px;cursor:pointer;font-size:12px;color:var(--text-secondary);margin-bottom:8px;user-select:none;"><input type="checkbox" id="frAutoAccept"> 自动同意好友申请（默认关）</label>
     <input id="frSearch" placeholder="🔍 搜索用户 / ID" style="width:100%;box-sizing:border-box;padding:8px 12px;border:1px solid var(--border-input);border-radius:10px;background:var(--bg-input);color:var(--text-primary);font-size:13px;margin-bottom:8px;">
     <div id="frList" style="flex:1;overflow-y:auto;min-height:180px;"></div>
     <div class="modal-actions"><button class="btn-cancel" id="closeFriendsModal">关闭</button></div>
@@ -30332,25 +30257,14 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setThemeMode">主题模式</span>
             <select id="setThemeMode">
-              <option value="light">浅色</option>
-              <option value="dark">深色</option>
-              <option value="auto">跟随系统</option>
+    '      \'<option value="light">浅色</option>\'+',
+    '      \'<option value="dark">深色</option>\'+',
+    '      \'<option value="auto">跟随系统</option>\'+',
             </select>
           </div>
-          <div class="setting-row">
-            <span>液态玻璃 <small style="color:var(--text-muted);font-weight:normal;">（iOS 26/27 风格）</small></span>
-            <select id="setLiquidGlass">
-              <option value="off" data-i18n="setMotionOff">关闭</option>
-              <option value="standard" data-i18n="setSoundBeep">标准</option>
-              <option value="enhanced" data-i18n="setLiquidGlassEnhanced">增强（SVG 折射）</option>
-            </select>
-          </div>
-          <div class="setting-row">
-            <span>磨砂玻璃 <small style="color:var(--text-muted);font-weight:normal;">（Windows 11 / macOS 风格）</small></span>
-            <label class="switch"><input type="checkbox" id="setFrostedGlass"><span class="slider"></span></label>
-          </div>
-          <div class="setting-row" style="font-size:12px;color:var(--text-muted);border-bottom:none;padding-top:0;">
-            <span style="line-height:1.5;">液态玻璃与磨砂玻璃互斥，开启其中一个会自动关闭另一个。</span>
+<div class="setting-row">
+            <span>功能设置</span>
+            <button type="button" class="btn-cancel" id="openFeatureSettingsBtn" style="padding:5px 12px;font-size:12px;border-radius:8px;">管理功能</button>
           </div>
           <div class="setting-row">
             <span data-i18n="setShowNetworkStatus">显示网络状态</span>
@@ -30359,9 +30273,9 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setMotionLevel">界面动效</span>
             <select id="setMotionLevel">
-              <option value="full">标准</option>
+    '      \'<option value="full">标准</option>\'+',
               <option value="reduced" data-i18n="setMotionReduced">精简</option>
-              <option value="off">关闭</option>
+    '      \'<option value="off">关闭</option>\'+',
             </select>
           </div>
           <div class="setting-row">
@@ -30490,10 +30404,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setSoundType">提示音</span>
             <select id="setSoundType">
-              <option value="beep">标准</option>
+    '      \'<option value="beep">标准</option>\'+',
               <option value="drop" data-i18n="setSoundDrop">水滴</option>
               <option value="bell" data-i18n="setSoundBell">铃声</option>
-              <option value="none">静音</option>
+    '      \'<option value="none">静音</option>\'+',
             </select>
           </div>
           <!-- 提示音音量 -->
@@ -30677,7 +30591,7 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
             <label class="switch"><input type="checkbox" id="setAutoSaveDraft" checked><span class="slider"></span></label>
           </div>
           <div class="setting-row" title="实验性：把聊天记录缓存在本机，下次打开优先显示缓存，减少传输；版本更新后自动清空">
-            <span>🧪 本地记录缓存（实验性）<small style="color:var(--text-muted);font-weight:normal;"> · 减少传输</small></span>
+            <span>🧪 浏览器聊天记录缓存（实验性）<small style="color:var(--text-muted);font-weight:normal;"> · 本地保存与界面缓存统一开关</small></span>
             <label class="switch"><input type="checkbox" id="setCacheHistory"><span class="slider"></span></label>
           </div>
           <div class="setting-row">
@@ -30821,8 +30735,8 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
             <span data-i18n="setVoiceSpeed">语音默认倍速</span>
             <select id="setVoiceSpeed">
               <option value="1" selected>1x</option>
-              <option value="1.5">1.5x</option>
-              <option value="2">2x</option>
+    '      \'<option value="1.5">1.5x</option>\'+',
+    '      \'<option value="2">2x</option>\'+',
             </select>
           </div>
           <div class="setting-row">
@@ -30870,10 +30784,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
           <div class="setting-row">
             <span data-i18n="setLanguage">界面语言</span>
 <select id="setLanguage">
-  <option value="zh">简体中文</option>
-  <option value="zh-TW">繁體中文</option>
-  <option value="zh-wenyan">文言文</option>
-  <option value="en">English</option>
+    '      \'<option value="zh">简体中文</option>\'+',
+    '      \'<option value="zh-TW">繁體中文</option>\'+',
+    '      \'<option value="zh-wenyan">文言文</option>\'+',
+    '      \'<option value="en">English</option>\'+',
 </select>
           </div>
           <!-- 语言翻译完善度提示 -->
@@ -31141,7 +31055,10 @@ html.is-mobile .chat-header .announcement.show { display: block !important; }
       <div class="about-logo">💬</div>
       <div class="about-app-name" data-i18n="appTitle">局域网·聊天</div>
       <div class="about-version"><span id="aboutVersionNum">__CHANGELOG_VERSION__</span> · <span data-i18n="aboutTagline">局域网即时通讯演示</span></div>
-    <div style="margin-top:8px;font-size:12px;"><a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:var(--accent,#07c160);text-decoration:none;">⭐ 开源地址：github.com/hjk1112/Lan-Chat</a></div>
+    <div style="margin-top:8px;font-size:12px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+      <a href="https://github.com/hjk1112/Lan-Chat/" target="_blank" rel="noopener" style="color:var(--accent,#07c160);text-decoration:none;">⭐ 开源地址：github.com/hjk1112/Lan-Chat</a>
+      <a href="/yinyong" style="color:var(--accent,#07c160);text-decoration:none;">🧩 开源软件与引用</a>
+    </div>
       <div class="about-desc" data-i18n="aboutDesc">
         基于 Node.js + Socket.IO + WebRTC 构建的局域网聊天工具。
         支持私聊、群聊、语音/视频通话、空间动态、红包、钱包、文件传输等功能，
@@ -33251,6 +33168,11 @@ var __blobRegistry = new Set();
     '[data-theme="dark"] *{scrollbar-color:rgba(var(--accent-rgb,7,193,96),.75) rgba(255,255,255,.06);}',
 
     '::-webkit-scrollbar{width:10px;height:10px;}',
+    '/* ★ 自绘控件与溢出滚动条统一规范 */',
+    'select,input[type="date"],input[type="datetime-local"],input[type="time"]{appearance:none;-webkit-appearance:none;border-radius:10px;border:1px solid var(--border-input,rgba(128,128,128,.3));background:var(--bg-input,rgba(128,128,128,.1));color:var(--text-primary,inherit);padding:7px 28px 7px 10px;font-family:inherit;font-size:13px;outline:none;cursor:pointer;background-image:url("data:image/svg+xml,%3Csvg xmlns=\'http://www.w3.org/2000/svg\' width=\'12\' height=\'12\' viewBox=\'0 0 12 12\'%3E%3Cpath d=\'M2 4l4 4 4-4\' fill=\'none\' stroke=\'%23888\' stroke-width=\'1.5\' stroke-linecap=\'round\'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 8px center;}',
+    'select:focus,input[type="date"]:focus,input[type="datetime-local"]:focus{border-color:var(--accent,#07c160)}',
+    'button,input,textarea{font-family:inherit}button{cursor:pointer}',
+    '.modal-box,.setting-panel,.contact-list,.moment-list,.global-search-list,.about-content,.changelog-list{overflow:auto}',
     '::-webkit-scrollbar-track{background:rgba(0,0,0,.05);border-radius:10px;}',
     '::-webkit-scrollbar-thumb{background:linear-gradient(180deg,rgba(var(--accent-rgb,7,193,96),.6),rgba(var(--accent-rgb,7,193,96),.85));border-radius:10px;border:2px solid transparent;background-clip:padding-box;transition:background .2s;}',
     '::-webkit-scrollbar-thumb:hover{background:linear-gradient(180deg,var(--accent,#07c160),var(--accent-hover,#06ad56));background-clip:padding-box;}',
@@ -33673,9 +33595,10 @@ var state = {
   groupActivity: {}, announcementHistory: {}, announcementReads: {},
   jumpToMsgId: null,
   historyHasMore: {}, historyLoading: {},
+  _sessionLoading: {}, /* ★ 会话首屏加载中：显示"正在加载…"而非"暂无消息" */
   _draftSyncTimer: null, replyPreview: null,
   netDetailsOpen: false,
-  netStats: { samples: [], min: 0, max: 0, avg: 0, count: 0, uptime: 0, reconnects: 0 },
+  netStats: { samples: [], min: 0, max: 0, avg: 0, count: 0, uptime: 0, reconnects: 0, sent: 0, recv: 0, loss: 0 },
   readOnly: false,
   dsh: { features: {}, snapshot: null },
   dshSync: null,
@@ -33687,6 +33610,8 @@ window.state = state;
 
 try { state.lang = localStorage.getItem('lang') || 'zh'; } catch (e) {}
 if (['zh', 'zh-TW', 'zh-wenyan', 'en'].indexOf(state.lang) === -1) state.lang = 'zh';
+/* ★ 告知服务端当前语言（服务端据此只下发对应语言包） */
+try { document.cookie = 'gwLang=' + encodeURIComponent(state.lang) + ';path=/;max-age=' + (365*86400); } catch (e) {}
 
 /* 强制布局模式（auto / pc / mobile），localStorage 持久化 */
 try {
@@ -35035,6 +34960,7 @@ var I18N = {
     msgPlaceholder: '输入消息...',
     sendBtn: '发送',
     emptyMsg: '暂无消息，打个招呼吧 👋',
+  loadingMessages: '正在加载消息…',
     placeholderTitle: '请从左侧选择联系人',
     settingsTitle: '🔧 设置',
     setTimeMode: '时间显示方式',
@@ -36617,6 +36543,7 @@ shortcutHintSettings: 'Ctrl+, 打开设置',
     msgPlaceholder: 'Type a message...',
     sendBtn: 'Send',
     emptyMsg: 'No messages yet. Say hi 👋',
+  loadingMessages: 'Loading messages…',
     placeholderTitle: 'Pick a contact from the left',
     settingsTitle: '🔧 Settings',
     setTimeMode: 'Time format',
@@ -38176,6 +38103,7 @@ langWarningEn: 'Switching to English may leave some labels untranslated',
     msgPlaceholder: '輸入訊息...',
     sendBtn: '傳送',
     emptyMsg: '暫無訊息，打個招呼吧 👋',
+  loadingMessages: '正在載入訊息…',
     placeholderTitle: '請從左側選擇聯絡人',
     settingsTitle: '🔧 設定',
     setTimeMode: '時間顯示方式',
@@ -39638,6 +39566,7 @@ aboutCliConsoleBody:
     msgPlaceholder: '書文…',
     sendBtn: '送',
     emptyMsg: '無信，且問安 👋',
+  loadingMessages: '正在載入訊息…',
     placeholderTitle: '請自左擇一人',
     settingsTitle: '🔧 設',
     setFontSize: '字 之 大',
@@ -40145,6 +40074,7 @@ aboutCliConsoleBody:
     msgPlaceholder: '書 文…',
     sendBtn: '送',
     emptyMsg: '無 信，且 問 安 👋',
+  loadingMessages: '正在載入訊息…',
     placeholderTitle: '請 自 左 擇 一 人',
 
     settingsTitle: '🔧 設',
@@ -42136,17 +42066,27 @@ function formatFullTime(ts) {
     ' ' + pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds());
 }
 function formatRelative(ts) {
-  var diff = (Date.now() - ts) / 1000;
-  if (diff < 0) diff = 0;
+  /* ★ 修复相对时间反直觉：
+     ① 使用服务器时钟偏移 state.clockOffset 抵消本机时间不准；
+     ② "昨天"按自然日判断（而非固定 48 小时），避免前天凌晨显示"昨天"；
+     ③ 未来时间（时钟误差）统一显示"刚刚"，不出现负数或"昨天"。 */
+  var nowMs = Date.now() + (state.clockOffset || 0);
+  var diff = (nowMs - ts) / 1000;
   var en = state.lang === 'en';
   if (diff < 10) return en ? 'just now' : '刚刚';
   if (diff < 60) return Math.floor(diff) + (en ? 's ago' : '秒前');
   if (diff < 3600) return Math.floor(diff / 60) + (en ? 'm ago' : '分钟前');
   if (diff < 86400) return Math.floor(diff / 3600) + (en ? 'h ago' : '小时前');
-  if (diff < 172800) return en ? 'Yesterday' : '昨天';
-  if (diff < 2592000) return Math.floor(diff / 86400) + (en ? 'd ago' : '天前');
-  if (diff < 31536000) return Math.floor(diff / 2592000) + (en ? 'mo ago' : '个月前');
-  return Math.floor(diff / 31536000) + (en ? 'y ago' : '年前');
+  var d = new Date(ts);
+  var n = new Date(nowMs);
+  var dayStart = function (x) { return new Date(x.getFullYear(), x.getMonth(), x.getDate()).getTime(); };
+  var dayDiff = Math.round((dayStart(n) - dayStart(d)) / 86400000);
+  if (dayDiff === 1) return en ? 'Yesterday' : '昨天';
+  if (dayDiff === 2) return en ? '2 days ago' : '前天';
+  if (dayDiff >= 3 && dayDiff < 30) return dayDiff + (en ? 'd ago' : '天前');
+  if (dayDiff >= 30 && dayDiff < 365) return Math.floor(dayDiff / 30) + (en ? 'mo ago' : '个月前');
+  if (dayDiff >= 365) return Math.floor(dayDiff / 365) + (en ? 'y ago' : '年前');
+  return en ? 'just now' : '刚刚';
 }
 function formatDateLabel(ts) {
   var d = new Date(ts);
@@ -42204,7 +42144,10 @@ function richText(text) {
       return '<a href="' + m + '" target="_blank" rel="noopener noreferrer">' + m + '</a>';
     });
   }
-  s = s.replace(/@([A-Za-z0-9_\u4e00-\u9fa5]{1,24})/g, '<span class="mention">@$1</span>');
+  /* ★ @提及的名字可点击打开名片 */
+  s = s.replace(/@([A-Za-z0-9_\u4e00-\u9fa5-]{1,32})/g, function (m, nm) {
+    return '<span class="mention" data-mention-name="' + nm + '" style="cursor:pointer;" title="点击查看名片">@' + nm + '</span>';
+  });
   s = s.replace(/\n/g, '<br>');
   return s;
 }
@@ -42716,9 +42659,11 @@ function renderOnlineUsers() {
     (function (el) {
       var openIt = function () {
         var uid = el.dataset.uid;
-        if (!uid || !state.users[uid]) return;
-        closeModalWithFade(modal);
-        setTimeout(function () { openProfile(uid); }, 220);
+        if (!uid) return;
+        /* ★ 修复「全部用户打不开名片」：先关闭当前弹窗再立即打开名片，
+           不依赖 state.users[uid]（系统用户或未加载用户同样可打开） */
+        try { modal.classList.remove('open'); } catch (e) {}
+        if (typeof openProfile === 'function') openProfile(uid);
       };
       el.addEventListener('click', openIt);
       el.addEventListener('keydown', function (ev) {
@@ -42764,7 +42709,7 @@ function renderFriendsModal() {
   var ac = document.getElementById('frAutoAccept');
   if (ac) { ac.checked = !!_friendSnap.autoAccept; ac.disabled = !enabled; }
   var nReq = (_friendSnap.requests || []).length;
-  ['frReqBadge','mobileFriendsBadge','friendReqDot','mobileFriendDot'].forEach(function(id){
+  ['frReqBadge','frReqBadge2','mobileFriendsBadge','friendReqDot','mobileFriendDot'].forEach(function(id){
     var d = document.getElementById(id);
     if (d) { if (enabled && nReq > 0) { d.style.display='block'; d.textContent = nReq > 99 ? '99+' : String(nReq); } else d.style.display='none'; }
   });
@@ -42778,8 +42723,24 @@ function renderFriendsModal() {
   if (!enabled) { box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:13px;">好友体系已关闭</div>'; return; }
   function _row(name, uid, sub, actions) {
     var d = document.createElement('div');
-    d.style.cssText='display:flex;align-items:center;gap:8px;padding:8px 4px;border-bottom:1px solid rgba(128,128,128,.14);font-size:13px;';
-    d.innerHTML='<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">'+escapeHtml(name)+'<div style="font-size:11px;color:var(--text-muted);">'+escapeHtml(sub)+'</div></span>';
+    d.style.cssText='display:flex;align-items:center;gap:8px;padding:9px 4px;border-bottom:1px solid rgba(128,128,128,.14);font-size:13px;';
+    /* ★ 修复排版：原来 <div> 嵌在 <span> 里（非法嵌套）导致错位，改为两行块级 */
+    var main = document.createElement('div');
+    main.style.cssText='flex:1;min-width:0;overflow:hidden;';
+    var nmEl = document.createElement('div');
+    nmEl.style.cssText='overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.35;';
+    nmEl.textContent = name;
+    var subEl = document.createElement('div');
+    subEl.style.cssText='font-size:11px;color:var(--text-muted);line-height:1.3;margin-top:1px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;';
+    subEl.textContent = sub;
+    main.appendChild(nmEl); main.appendChild(subEl);
+    /* ★ 点击名字/整行打开名片 */
+    main.style.cursor = 'pointer';
+    nmEl.title = '点击查看名片';
+    main.addEventListener('click', function () {
+      if (uid && typeof openProfile === 'function') openProfile(uid);
+    });
+    d.appendChild(main);
     for (var i=0;i<actions.length;i++) d.appendChild(actions[i]);
     box.appendChild(d);
   }
@@ -42812,7 +42773,7 @@ function renderFriendsModal() {
         _btn('删除',function(){if(confirm('删除好友？'))state.socket.emit('friend-remove',{uid:uid},function(){showToast('已删除');refreshSnap();});},'#f04')
       ]);
     });
-    if (!shown) box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;">暂无好友，去「全站用户」添加吧</div>';
+    if (!shown) box.innerHTML='<div style="text-align:center;color:var(--text-muted);padding:24px;font-size:13px;">暂无好友<br><span style="font-size:12px;opacity:.8;">去「全部用户」添加好友吧</span></div>';
     return;
   }
   var all = [];
@@ -42852,6 +42813,11 @@ function renderFriendsModal() {
   if (ac) ac.onchange = function(){ state.socket.emit('friend-auto-accept',{enabled:ac.checked},function(){refreshSnap();}); };
   var sb = document.getElementById('sidebarFriendsBtn');
   if (sb) sb.addEventListener('click', function(e){ e.stopPropagation(); openFriendsModal(_frTab); });
+  /* ★ 全部用户（原在线用户界面）与好友界面分离 */
+  var _sub = document.getElementById('sidebarOnlineUsersBtn');
+  if (_sub) _sub.addEventListener('click', function(e){ e.stopPropagation(); openOnlineUsersModal(); });
+  var _sab = document.getElementById('sidebarAllUsersBtn');
+  if (_sab) _sab.addEventListener('click', function(e){ e.stopPropagation(); openOnlineUsersModal(); });
 })();
 
 (function initFriendSystemUI() {
@@ -42960,10 +42926,10 @@ function renderFriendsModal() {
   if (!modal) return;
 
   if (dom.onlineCount) {
+    /* ★ 在线用户与好友界面分离：顶栏"在线用户"回到原「全部用户」界面 */
     dom.onlineCount.addEventListener('click', function (e) {
       e.stopPropagation();
-      if (typeof openFriendsModal === 'function') openFriendsModal();
-      else openOnlineUsersModal();
+      openOnlineUsersModal();
     });
   }
 
@@ -43751,12 +43717,17 @@ function showConcurrentBanner(info) {
       (info.name ? '（' + info.name + '）' : '');
   }
 
+  /* ★ 动态定位到顶栏正下方，避免遮挡顶栏或聊天内容 */
+  try {
+    var _hdr = document.querySelector('.header');
+    if (_hdr) {
+      var _r = _hdr.getBoundingClientRect();
+      if (_r.height > 0) banner.style.top = (_r.bottom + 8) + 'px';
+    }
+  } catch (ePos) {}
   banner.classList.add('show');
-
-  if (_concurrentBannerTimer) clearTimeout(_concurrentBannerTimer);
-  _concurrentBannerTimer = setTimeout(function () {
-    banner.classList.remove('show');
-  }, 12000);
+  /* ★ 多设备登录提示常驻（仅用户手动关闭或连接断开时隐藏） */
+  if (_concurrentBannerTimer) { clearTimeout(_concurrentBannerTimer); _concurrentBannerTimer = null; }
 }
 
 function showConcurrentDetail() {
@@ -43809,10 +43780,6 @@ function showConcurrentDetail() {
   if (detailBtn) {
     detailBtn.addEventListener('click', function () {
       showConcurrentDetail();
-      if (_concurrentBannerTimer) clearTimeout(_concurrentBannerTimer);
-      _concurrentBannerTimer = setTimeout(function () {
-        banner.classList.remove('show');
-      }, 12000);
     });
   }
   if (closeBtn) {
@@ -44890,7 +44857,15 @@ function sendLocationMessage(lat, lng, acc, address) {
     return;
   }
 
+  /* ★ 自己发消息：清除上滚标记，确保总是滚到最新 */
+  state._userScrolledUp = false;
+  state._refreshStayBottom = true;
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -44930,6 +44905,7 @@ function sendLocationMessage(lat, lng, acc, address) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 
   _locPushHistory({ name: _addr, lat: _lat, lng: _lng });
@@ -45995,6 +45971,7 @@ function _doSendMessageMeta(fileId, fileName, fileSize, fileType, dataUrl) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 
@@ -46008,6 +45985,11 @@ function sendSticker(dataUrl) {
   var targetId = state.currentTarget, type = state.currentType;
   if (!targetId) { showToast(t('toastPickContact')); return; }
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -46042,6 +46024,7 @@ function sendSticker(dataUrl) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 
@@ -46343,6 +46326,11 @@ function sendVoiceMessage(dataUrl, duration, mimeType, size) {
     if (g && g.muted && g.muted[state.myId]) { showToast(t('toastMutedByGroup')); return; }
   }
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -46378,6 +46366,7 @@ function sendVoiceMessage(dataUrl, duration, mimeType, size) {
   clearDraftForCurrent();
   clearReplyContext();
   markMessageSent(targetId, type, msgId);
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 function voiceWaveformBars(msgId, duration) {
@@ -48538,10 +48527,18 @@ function openScheduleSend() {
   if (cEl && !cEl.value && dom.msgInput) cEl.value = dom.msgInput.value || '';
   renderScheduleSendList();
 }
+/* ★ 登录/重连后自动弹出定时消息面板（显示已有任务列表，防同次会话重复） */
+function autoPopupScheduled() {
+  if (window.__schedAutoPopupShown) return;
+  var list = state.scheduledMsgs || [];
+  if (!list.length) return;
+  window.__schedAutoPopupShown = true;
+  openScheduleSend();
+}
 function renderScheduleSendList() {
   var box = document.getElementById('scheduleSendList');
   if (!box) return;
-  var list = state.scheduled || [];
+  var list = state.scheduledMsgs || state.scheduled || [];
   if (!list.length) { box.innerHTML = '<div style="color:var(--text-muted);">暂无定时消息</div>'; return; }
   var h = '';
   for (var i = 0; i < list.length; i++) {
@@ -48563,7 +48560,9 @@ function renderScheduleSendList() {
       if (state.socket && state.socket.connected) {
         state.socket.emit('scheduled-remove', { id: id });
       }
-      state.scheduled = (state.scheduled || []).filter(function (x) { return x.id !== id; });
+      state.scheduled = (state.scheduledMsgs || []).filter(function (x) { return x.id !== id; });
+      state.scheduledMsgs = state.scheduled;
+      try { localStorage.setItem('scheduled_msgs', JSON.stringify(state.scheduledMsgs)); } catch (e) {}
       renderScheduleSendList();
     });
   }
@@ -49341,14 +49340,15 @@ function handleReport(msgId) {
 function showReportDialog(targetUserId, targetType, msgId, msgContent) {
   var targetUser = state.users[targetUserId];
   var targetName = targetUser ? targetUser.name : targetUserId;
+  /* ★ 举报理由改为卡片式（借鉴常见安全中心样式：图标 + 标题 + 说明） */
   var reasons = [
-    '垃圾信息 / 广告',
-    '辱骂 / 人身攻击',
-    '色情 / 低俗内容',
-    '违法违规内容',
-    '诈骗 / 虚假信息',
-    '侵犯隐私',
-    '其他'
+    { k: '垃圾信息 / 广告', ic: '📢', d: '发布广告、刷屏或引流内容' },
+    { k: '辱骂 / 人身攻击', ic: '⚔️', d: '辱骂他人、恶意人身攻击或挑衅' },
+    { k: '色情 / 低俗内容', ic: '🔞', d: '发布色情、低俗或令人不适的内容' },
+    { k: '违法违规内容', ic: '⚖️', d: '涉及违法或违反相关法律法规的内容' },
+    { k: '诈骗 / 虚假信息', ic: '💰', d: '骗取钱财、伪造身份或散布虚假信息' },
+    { k: '侵犯隐私', ic: '🔒', d: '未经同意公开他人隐私信息或肖像' },
+    { k: '其他', ic: '📝', d: '其他违反社区规范的行为' }
   ];
 
   var html = '<div style="padding:2px 0;">';
@@ -49366,14 +49366,22 @@ function showReportDialog(targetUserId, targetType, msgId, msgContent) {
 
   html += '<div style="font-size:13px;color:var(--text-secondary);' +
     'margin-bottom:8px;">请选择举报理由：</div>';
-  html += '<div id="reportReasons" style="display:flex;flex-direction:column;gap:6px;">';
+  html += '<div id="reportReasons" style="display:flex;flex-direction:column;gap:8px;">';
   for (var i = 0; i < reasons.length; i++) {
-    html += '<label style="display:flex;align-items:center;gap:8px;' +
-      'padding:8px 12px;border-radius:8px;background:rgba(0,0,0,.03);' +
-      'cursor:pointer;font-size:14px;">' +
+    var _rr = reasons[i];
+    html += '<label class="report-reason-card" data-k="' + escapeHtml(_rr.k) + '"' +
+      ' style="display:flex;align-items:flex-start;gap:10px;' +
+      'padding:10px 12px;border-radius:12px;background:rgba(0,0,0,.03);' +
+      'border:1px solid transparent;cursor:pointer;font-size:14px;' +
+      'transition:border-color .15s,background .15s;">' +
       '<input type="radio" name="reportReason" value="' +
-      escapeHtml(reasons[i]) + '"' + (i === 0 ? ' checked' : '') + '>' +
-      '<span>' + escapeHtml(reasons[i]) + '</span></label>';
+      escapeHtml(_rr.k) + '"' + (i === 0 ? ' checked' : '') +
+      ' style="margin-top:3px;flex:none;">' +
+      '<span style="flex:none;font-size:17px;line-height:1.2;">' + _rr.ic + '</span>' +
+      '<span style="flex:1;min-width:0;"><span style="display:block;font-weight:600;color:var(--text-primary);">' +
+      escapeHtml(_rr.k) + '</span>' +
+      '<span style="display:block;font-size:11.5px;color:var(--text-muted);margin-top:1px;line-height:1.4;">' +
+      escapeHtml(_rr.d) + '</span></span></label>';
   }
   html += '</div>';
 
@@ -49406,6 +49414,26 @@ function showReportDialog(targetUserId, targetType, msgId, msgContent) {
       detail: detail
     });
   }, { width: '440px', confirmText: '提交举报' });
+  /* ★ 举报理由卡片选中态联动 */
+  try {
+    setTimeout(function () {
+      var _cards = document.querySelectorAll('.report-reason-card');
+      for (var _ci = 0; _ci < _cards.length; _ci++) {
+        (function (card) {
+          var _r = card.querySelector('input[name="reportReason"]');
+          if (!_r) return;
+          function _sync() {
+            for (var _cj = 0; _cj < _cards.length; _cj++) {
+              var _rj = _cards[_cj].querySelector('input[name="reportReason"]');
+              _cards[_cj].classList.toggle('selected', !!( _rj && _rj.checked ));
+            }
+          }
+          _r.addEventListener('change', _sync);
+          card.addEventListener('click', function () { setTimeout(_sync, 0); });
+        })(_cards[_ci]);
+      }
+    }, 30);
+  } catch (eRC) {}
 }
 
 function fallbackCopy(text) {
@@ -49729,6 +49757,7 @@ function _renderContactsNow() {
     }
   }
   dom.privateList.innerHTML = privHtml;
+  try { if (typeof window._updateSafetyDot === 'function') window._updateSafetyDot(); } catch (eSD) {}
 
   var grpHtml = '';
   var gids = [];
@@ -50098,12 +50127,58 @@ function selectContact(id, type) {  /* ★ 会话打开异常诊断上报 */
     return;
   }
   if (type === 'group' && !state.groups[id]) {
-    try { if (state.socket && state.socket.connected) state.socket.emit('get-groups', {}); } catch (e) {}
+    try { if (state.socket && state.socket.connected) { state.socket.emit('group-votes-get', { groupId: state.currentTarget }); state.socket.emit('get-groups', {}); } } catch (e) {}
     setTimeout(function () { if (state.groups[id]) selectContact(id, type); }, 400);
     return;
   }
   state.currentTarget = id;
   state.currentType = type;
+  /* ★ 首屏加载中：先显示"正在加载消息…"，收到历史后再显示真实内容或"暂无消息" */
+  var _hkSel = (type === 'private' ? 'private_' : 'group_') + id;
+  if (!state._sessionLoading) state._sessionLoading = {};
+  state._sessionLoading[_hkSel] = true;
+  /* ★ 超时兜底：5 秒仍未收到历史 → 主动走 HTTPS 补拉并结束加载态，
+     避免隧道下 socket 丢包导致「一直显示正在加载 / 进群或私聊空白需全局刷新」 */
+  setTimeout(function () {
+    if (state.currentTarget !== id || state.currentType !== type) return;
+    if (state._sessionLoading && state._sessionLoading[_hkSel]) {
+      state._sessionLoading[_hkSel] = false;
+      renderMessages();
+    }
+    var _arr = (type === 'private') ? state.messages[id]
+      : ((state.groups[id] && state.groups[id].messages) || []);
+    /* ★ HTTPS 兜底补拉：带鉴权头，失败重试一次，收到数据后正确结束加载态并渲染 */
+    if (!Array.isArray(_arr) || !_arr.length) {
+      var _hk = (type === 'private' ? 'private_' : 'group_') + id;
+      var _url = '/api/history/session?targetId=' + encodeURIComponent(id) +
+                 '&type=' + encodeURIComponent(type);
+      var _hdr = {};
+      try { if (state.myId) _hdr['X-User-Id'] = state.myId; } catch (eH) {}
+      var _pull = function (attempt) {
+        fetch(_url, { credentials: 'same-origin', headers: _hdr })
+          .then(function (r) { return r.ok ? r.json() : Promise.reject(r); })
+          .then(function (d) {
+            if (d && d.ok && Array.isArray(d.messages)) {
+              try {
+                _handleHistoryPayload(d);
+                if (state._sessionLoading && state._sessionLoading[_hk]) {
+                  state._sessionLoading[_hk] = false;
+                  renderMessages();
+                }
+              } catch (e2) {}
+            } else if (attempt < 2) {
+              setTimeout(function () { _pull(attempt + 1); }, 600);
+            } else {
+              console.warn('[history] HTTPS 兜底补拉失败:', d && d.error || '空响应');
+            }
+          }).catch(function () {
+            if (attempt < 2) setTimeout(function () { _pull(attempt + 1); }, 800);
+            else console.warn('[history] HTTPS 兜底补拉网络错误');
+          });
+      };
+      try { _pull(0); } catch (e3) {}
+    }
+  }, 5000);
   state.unread[id] = 0;
   delete state.mentions[id];
   state._cursorMissingCount = 0;
@@ -50189,7 +50264,7 @@ function selectContact(id, type) {  /* ★ 会话打开异常诊断上报 */
   if (dom.closeChatBtn) dom.closeChatBtn.style.display = 'inline-block';
   loadDraftForCurrent();
   state._userScrolledUp = false;
-  renderMessages(true); /* ★ 立即渲染，消除防抖窗口期的空白 */
+  renderMessages(); /* ★ 立即渲染，消除防抖窗口期的空白 */
   renderPinnedBanner();
   renderContacts();
   try { applyChatBackground(); } catch (eBg) {}
@@ -50591,10 +50666,15 @@ function renderMessages(immediate, opts) {
     return;
   }
   if (_renderMessagesTimer) clearTimeout(_renderMessagesTimer);
-  _renderMessagesTimer = setTimeout(function () {
-    _renderMessagesTimer = null;
+  /* ★ 实时消息立即渲染，避免 120ms 防抖造成视觉延迟；仅历史批量加载走短防抖 */
+  if (opts && opts.fromHistory) {
+    _renderMessagesTimer = setTimeout(function () {
+      _renderMessagesTimer = null;
+      _renderMessagesNow(opts);
+    }, 60);
+  } else {
     _renderMessagesNow(opts);
-  }, 120);
+  }
 }
 function _renderMessagesNow(opts) {
   opts = opts || {};
@@ -50606,7 +50686,14 @@ function _renderMessagesNow(opts) {
   else if (type === 'group' && state.groups[id] && state.groups[id].messages) msgs = state.groups[id].messages;
   var list = dom.messageList;
   if (!msgs || !msgs.length) {
-    list.innerHTML = '<div class="empty-msg">' + escapeHtml(t('emptyMsg')) + '</div>';
+    /* ★ 加载中显示"正在加载…"，确认无消息后才显示"暂无消息" */
+    var _hk0 = (type === 'private' ? 'private_' : 'group_') + id;
+    if ((state._sessionLoading && state._sessionLoading[_hk0]) ||
+        state.historyHasMore[_hk0] === true) {
+      list.innerHTML = '<div class="empty-msg">' + escapeHtml(t('loadingMessages')) + '</div>';
+    } else {
+      list.innerHTML = '<div class="empty-msg">' + escapeHtml(t('emptyMsg')) + '</div>';
+    }
     dom.scrollBottomBtn.classList.remove('visible');
     return;
   }
@@ -50924,6 +51011,33 @@ function _renderMessagesNow(opts) {
         '<div style="padding:12px 18px;border-top:1px solid #eee;display:flex;align-items:center;' +
         'justify-content:space-between;font-size:12px;color:#888;">' +
         '<span>查看详情</span><span>›</span></div></div>';
+    } else if (msg.type === 'vote') {
+      /* ★ 群投票卡片：可在消息流中直接投票 */
+      var _vOpts = Array.isArray(msg.options) ? msg.options : [];
+      var _vRes = msg.results || {};
+      var _vVoters = Array.isArray(msg.voters) ? msg.voters : [];
+      var _vTotal = _vVoters.length;
+      var _vDid = _vVoters.indexOf(state.myId) !== -1;
+      content += '<div class="vote-card" data-vote-id="' + escapeHtml(msg.voteId || '') +
+        '" data-group-id="' + escapeHtml(msg.groupId || state.currentTarget || '') + '">' +
+        '<div class="vc-head">🗳️ ' + escapeHtml(msg.question || '群投票') + '</div>' +
+        '<div class="vc-meta">发起人：' + escapeHtml(msg.fromName || '群成员') + ' · 单选</div>' +
+        '<div class="vc-opts">';
+      for (var _vi = 0; _vi < _vOpts.length; _vi++) {
+        var _vo = _vOpts[_vi];
+        var _vc = parseInt(_vRes[_vo] || 0, 10) || 0;
+        var _vp = _vTotal > 0 ? Math.round(_vc / _vTotal * 100) : 0;
+        content += '<div class="vc-opt" data-vote-opt="' + escapeHtml(_vo) + '"' +
+          (_vDid ? ' style="cursor:default;"' : '') + '>' +
+          '<span style="position:absolute;left:0;top:0;bottom:0;width:' + _vp + '%;background:rgba(7,193,96,.16);border-radius:8px;"></span>' +
+          '<span style="position:relative;z-index:1;flex:1;">' + escapeHtml(_vo) + '</span>' +
+          '<span style="position:relative;z-index:1;" class="vc-pct">' + _vc + ' 票 · ' + _vp + '%</span>' +
+          '</div>';
+      }
+      content += '</div><div class="vc-foot"><span>共 ' + _vTotal + ' 人已投票</span>' +
+        (_vDid ? '<span>✅ 已投票</span>'
+               : '<button class="vc-btn" data-vote-cast="1">我要投票</button>') +
+        '</div></div>';
     } else if (msg.type === 'sticker') {
       content += '<img src="' + escapeHtml(msg.fileData) + '" class="sticker-preview" alt="' +
         escapeHtml(t('tagSticker')) + '">';
@@ -51044,17 +51158,21 @@ function _renderMessagesNow(opts) {
       content += _renderFilePlaceholder(msg, 'image', '🖼️',
         msg.fileName || '图片');
     } else if (!_src) {
-      content += '<div style="padding:10px;color:#fa5151;font-size:12px;' +
-        'border:1px dashed #fa5151;border-radius:8px;">图片数据已损坏或丢失</div>';
+      content += '<div class="file-lost-tip" data-fid="' + escapeHtml(msg.fileId || '') + '" style="padding:10px;color:#fa5151;font-size:12px;' +
+        'border:1px dashed #fa5151;border-radius:8px;display:flex;align-items:center;gap:8px;">图片数据已损坏或丢失' +
+        '<button class="file-lost-refresh" type="button" style="padding:2px 8px;border:1px solid #fa5151;border-radius:8px;background:transparent;color:#fa5151;cursor:pointer;font-size:11px;">刷新</button></div>';
     } else {
       content += '<img src="' + escapeHtml(_src) +
         '" class="image-preview" data-src="' + escapeHtml(_src) +
+        '" data-fid="' + escapeHtml(msg.fileId || '') +
         '" loading="lazy" alt="' + escapeHtml(t('imagePreviewAlt')) + '"' +
-        ' onerror="this.style.display=\'none\';' +
-        'var d=document.createElement(\'div\');' +
-        'd.style.cssText=\'padding:10px;color:#fa5151;font-size:12px;border:1px dashed #fa5151;border-radius:8px;\';' +
+        ' onerror="this.style.display=\'none\';var d=document.createElement(\'div\');' +
+        'd.className=\'file-lost-tip\';d.dataset.fid=this.dataset.fid||\'\';' +
+        'd.style.cssText=\'padding:10px;color:#fa5151;font-size:12px;border:1px dashed #fa5151;border-radius:8px;display:flex;align-items:center;gap:8px;\';' +
         'd.textContent=\'图片已失效或被清理\';' +
-        'this.parentNode.insertBefore(d,this);">';
+        'var b=document.createElement(\'button\');b.type=\'button\';b.className=\'file-lost-refresh\';' +
+        'b.textContent=\'刷新\';b.style.cssText=\'padding:2px 8px;border:1px solid #fa5151;border-radius:8px;background:transparent;color:#fa5151;cursor:pointer;font-size:11px;\';' +
+        'd.appendChild(b);this.parentNode.insertBefore(d,this);">';
     }
   } else if (ft.indexOf('video/') === 0) {
     if (_needLoad) {
@@ -51785,7 +51903,7 @@ else if (ft.indexOf('presentation') >= 0) icon = '📙';
           var _m = findMessageById(mid);
           if (_m) {
             _m._loaded = true;
-            renderMessages(true);
+            renderMessages();
             /* 语音：加载后立即尝试播放，减少一次点击 */
             if (ph.getAttribute('data-load-kind') === 'voice') {
               setTimeout(function () {
@@ -51869,7 +51987,9 @@ else if (ft.indexOf('presentation') >= 0) icon = '📙';
     if (list._dshScrollRaf) return;
     list._dshScrollRaf = requestAnimationFrame(function () {
       list._dshScrollRaf = null;
+      state._programmaticScroll = true;
       list.scrollTop = list.scrollHeight;
+      setTimeout(function(){ state._programmaticScroll = false; }, 50);
     });
   }
   var _shouldScrollBottom = state.autoScroll && !state._userScrolledUp;
@@ -51897,6 +52017,7 @@ else if (ft.indexOf('presentation') >= 0) icon = '📙';
   } else if (_shouldScrollBottom) {
     list.scrollTop = list.scrollHeight;
   }
+  if (state.autoScroll !== false && !state._userScrolledUp) _stickToBottom(true);
   updateScrollBtns();
 
   try {
@@ -52009,18 +52130,49 @@ function _renderHtmlInFrames(container, htmlStr, done, mode) {
   requestAnimationFrame(_step);
 }
 
+/* ★ 强自动跟底：
+   1) 用户主动上滚才暂停跟底；
+   2) 图片/视频/表情加载导致高度变化时，若原本贴底则强制贴底；
+   3) 新消息到达与自己发消息都强制贴底。 */
+function _stickToBottom(force) {
+  var list = dom.messageList;
+  if (!list) return;
+  if (!force && state._userScrolledUp) return;
+  state._programmaticScroll = true;
+  list.scrollTop = list.scrollHeight;
+  setTimeout(function () { state._programmaticScroll = false; }, 60);
+}
 function checkUserScrollUp() {
   var list = dom.messageList;
-  var distFromBottom = list.scrollHeight - list.scrollTop - list.clientHeight;
-  if (distFromBottom > 300) {
-    state._userScrolledUp = true;
-  } else if (distFromBottom < 40) {
-    state._userScrolledUp = false;
-  }
+  var dist = list.scrollHeight - list.scrollTop - list.clientHeight;
+  if (dist > 120) state._userScrolledUp = true;
+  else if (dist < 60) state._userScrolledUp = false;
 }
 dom.messageList.addEventListener('scroll', function () {
+  if (state._programmaticScroll) return;
   checkUserScrollUp();
-});
+}, { passive: true });
+/* 图片/媒体加载完成后补一次贴底，避免撑高导致偏移 */
+dom.messageList.addEventListener('load', function (e) {
+  if (e.target && /^(IMG|VIDEO)$/.test(e.target.tagName)) {
+    if (!state._userScrolledUp) _stickToBottom(true);
+  }
+}, true);
+/* 高度变化（图片占位、懒加载、卡片渲染）时贴底 */
+if (typeof ResizeObserver !== 'undefined') {
+  try {
+    new ResizeObserver(function () {
+      if (!state._userScrolledUp && state.autoScroll !== false) _stickToBottom(true);
+    }).observe(dom.messageList);
+  } catch (eRO) {}
+}
+/* 用户主动滚轮/触摸才解绑跟底 */
+dom.messageList.addEventListener('wheel', function (e) {
+  if (e.deltaY < 0) state._userScrolledUp = true;
+}, { passive: true });
+dom.messageList.addEventListener('touchmove', function () {
+  checkUserScrollUp();
+}, { passive: true });
 
 dom.messageList.addEventListener('click', function (e) {
   var btn = e.target && e.target.closest
@@ -52044,27 +52196,6 @@ function loadMoreHistory() {
   if (!targetId) return;
   var key = (type === 'private' ? 'private_' : 'group_') + targetId;
 
-  // ★ 新增：液态/磨砂玻璃性能提示拦截
-  if (state._glassWarnPending) return;
-  var _isGlass = document.documentElement.classList.contains('liquid-glass') || 
-                 document.documentElement.classList.contains('liquid-glass-enhanced') || 
-                 document.documentElement.classList.contains('frosted-glass');
-                 
-  if (_isGlass && !state._glassWarned) {
-    state._glassWarned = true;
-    state._glassWarnPending = true;
-    showConfirm('您当前开启了【液态/磨砂玻璃】特效。\n\n加载大量历史消息（特别是图片/视频）可能导致页面严重卡顿。\n\n建议前往设置关闭玻璃特效，是否继续加载？', {
-      icon: '⚠️', title: '性能提示', confirmText: '继续加载', cancelText: '取消'
-    }).then(function(ok) {
-      state._glassWarnPending = false;
-      if (ok) {
-        loadMoreHistory(); // 同意后递归调用自身跳过提示
-      } else {
-        state._glassWarned = false; // 取消则重置，下次再提示
-      }
-    });
-    return;
-  }
 
   if (state.historyHasMore[key] === false) return;
 
@@ -52153,7 +52284,8 @@ function updateScrollBtns() {
   var ch = list.clientHeight;
   dom.scrollUpBtn.classList.toggle('disabled', st <= 0);
   dom.scrollDownBtn.classList.toggle('disabled', st + ch >= sh - 2);
-  if (sh - st - ch < 20) dom.scrollBottomBtn.classList.remove('visible');
+  /* ★ 距底 >120px 才显示「跳到底部」按钮（主界面 / 移动端同一消息列表） */
+  if (sh - st - ch < 120) dom.scrollBottomBtn.classList.remove('visible');
   else dom.scrollBottomBtn.classList.add('visible');
 }
 function refreshMessageTimes() {
@@ -52277,6 +52409,20 @@ setInterval(function () {
 }, 1000);
 
 dom.messageList.addEventListener('scroll', updateScrollBtns);
+/* ★ 文件丢失提示的「刷新」按钮：重新加载 /api/file/<id> */
+dom.messageList.addEventListener('click', function (e) {
+  var btn = e.target && e.target.closest ? e.target.closest('.file-lost-refresh') : null;
+  if (!btn) return;
+  e.stopPropagation();
+  var tip = btn.closest('.file-lost-tip');
+  var fid = tip ? tip.getAttribute('data-fid') : '';
+  if (!fid) { showToast('缺少文件标识'); return; }
+  var im = document.createElement('img');
+  im.className = 'image-preview';
+  im.src = '/api/file/' + encodeURIComponent(fid) + '?t=' + Date.now();
+  im.onload = function () { if (tip && tip.parentNode) tip.parentNode.replaceChild(im, tip); };
+  im.onerror = function () { showToast('刷新失败，文件可能已被清理'); };
+});
 dom.scrollUpBtn.addEventListener('click', function () {
   dom.messageList.scrollTop = Math.max(0, dom.messageList.scrollTop - dom.messageList.clientHeight * 0.8);
 });
@@ -52339,6 +52485,11 @@ function sendMessage() {
   }
 
   state.isSending = true;
+  /* ★ 修复「可能无法发消息」：5 秒超时兜底，避免中途异常导致 isSending 永久锁死 */
+  if (state._sendUnlockTimer) clearTimeout(state._sendUnlockTimer);
+  state._sendUnlockTimer = setTimeout(function () {
+    if (state.isSending) { state.isSending = false; console.warn('[sendMessage] isSending 超时自动解锁'); }
+  }, 5000);
   var msgId = generateMsgId();
   var reply = state.replyContext ? {
     msgId: state.replyContext.msgId,
@@ -52429,6 +52580,7 @@ function sendMessage() {
       dom.msgInput.style.height = '40px';
     }
   } catch (e) {}
+  if (state._sendUnlockTimer) { clearTimeout(state._sendUnlockTimer); state._sendUnlockTimer = null; }
   setTimeout(function () { state.isSending = false; }, 400);
 }
 dom.sendBtn.addEventListener('click', sendMessage);
@@ -53280,6 +53432,9 @@ function doLogin() {
   socket.on('login-success', function (data) {
     loggedIn = true;
     try { if (typeof window.requestHistoryBulk === 'function') window.requestHistoryBulk(); } catch (eHB2) {}
+    setTimeout(function () { try { socket.emit('scheduled-list', {}); } catch (eSL) {} }, 700);
+    /* ★ 登录后拉取安全中心未读数 */
+    setTimeout(function () { try { socket.emit('safety-notices-get', {}); } catch (eSN) {} }, 600);
     
     /* ★ 自愈修复：只要登录成功，强制清除跳过标记，并恢复自动登录开关 */
     try { sessionStorage.removeItem('skipAutoLogin'); } catch (e) {}
@@ -55314,12 +55469,48 @@ function setupSocketEvents(socket) {
     if (d && d.text) showToast('👥 ' + (d.groupName ? '[' + d.groupName + '] ' : '') + d.text);
   });
   /* ★ 安全中心卡片通知 */
+  /* ★ 安全中心：改为在「系统」用户会话中查看 */
+  window.openSafetyCenter = function () {
+    try {
+      if (!state.users['SYSTEM']) {
+        state.users['SYSTEM'] = { id: 'SYSTEM', name: '系统', online: true, isSystem: true, presence: 'online' };
+      }
+      if (typeof selectContact === 'function') selectContact('SYSTEM', 'private');
+      try { renderContacts(); } catch (e) {}
+    } catch (e) { showToast('无法打开系统通知'); }
+  };
+  socket.on('safety-notices-data', function (d) {
+    if (!d || !d.ok) return;
+    _updateSafetyDot();
+  });
+  /* ★ 安全中心红点：SYSTEM 会话中的未读通知数 */
+  window._updateSafetyDot = function () {
+    var dot = document.getElementById('safetyUnreadDot');
+    if (!dot) return;
+    var n = 0;
+    try { n = parseInt(state.unread['SYSTEM'] || 0, 10) || 0; } catch (e) {}
+    if (!n) {
+      try {
+        var arr = state.messages['SYSTEM'];
+        if (Array.isArray(arr)) n = arr.length;
+      } catch (e2) {}
+    }
+    if (n > 0) { dot.style.display='block'; dot.textContent = n > 99 ? '99+' : String(n); }
+    else dot.style.display='none';
+  };
+  var _scb = document.getElementById('safetyCenterBtn');
+  if (_scb) _scb.addEventListener('click', function (e) { e.stopPropagation(); openSafetyCenter(); });
   socket.on('safety-notice', function (card) {
     if (!card) return;
     try {
-      var _sid = card.safetyKind === 'result' ? (card.reportId || 'SYSTEM') : 'SYSTEM';
-      addMessage(_sid, {
-        msgId: card.id || generateMsgId(), from: 'SYSTEM', fromName: '安全中心',
+      /* ★ 安全通知统一归入「系统」会话并按 id 去重，避免重复推送 */
+      var _cid = card.id || generateMsgId();
+      var _sysArr = state.messages['SYSTEM'] || [];
+      for (var _si = 0; _si < _sysArr.length; _si++) {
+        if (_sysArr[_si] && _sysArr[_si].msgId === _cid) return;
+      }
+      addMessage('SYSTEM', {
+        msgId: _cid, from: 'SYSTEM', fromName: '安全中心',
         content: '', type: 'safety', safetyKind: card.safetyKind,
         title: card.title, subtitle: card.subtitle, body: card.body,
         time: new Date().toLocaleString('zh-CN', { hour12: false }),
@@ -55334,12 +55525,13 @@ function setupSocketEvents(socket) {
       socket.on('friend-snapshot', function (s) {
         if (s) {
           /* ★ 防旧快照覆盖新开关状态 */
-          if (_friendSnap._ts && s._ts && Number(s._ts) < Number(_friendSnap._ts)) return;
+          /* ★ 容忍 5 秒时钟回拨，避免旧快照覆盖新状态 */
+          if (_friendSnap._ts && s._ts && Number(s._ts) + 5000 < Number(_friendSnap._ts)) return;
           _friendSnap = s;
           var c = document.getElementById('friendAutoAccept'); if (c) c.checked = !!s.autoAccept;
-          ['friendReqDot','mobileFriendDot'].forEach(function(id){
+          ['friendReqDot','mobileFriendDot','frReqBadge','frReqBadge2'].forEach(function(id){
             var d=document.getElementById(id);
-            if(d){ if((s.requests||[]).length>0){d.style.display='block';d.textContent=(s.requests||[]).length>99?'99+':String((s.requests||[]).length);} else d.style.display='none'; }
+            if(d){ if(s.enabled!==false&&(s.requests||[]).length>0){d.style.display='block';d.textContent=(s.requests||[]).length>99?'99+':String((s.requests||[]).length);} else d.style.display='none'; }
           });
           renderReqList();
           if (typeof renderOnlineUsers === 'function') renderOnlineUsers();
@@ -55633,6 +55825,8 @@ function _handleHistoryPayload(payload) {
     state.historyHasMore[_hk] = (payload.hasMore === true) ||
       (arr.length >= CLIENT_HISTORY_PAGE);
     state.historyLoading[_hk] = false;
+    if (!state._sessionLoading) state._sessionLoading = {};
+    state._sessionLoading[_hk] = false; /* ★ 历史到齐：切换"正在加载"→真实内容/暂无消息 */
     delete _histRetry[_hk]; /* ★ 已收到历史，取消重试 */
     /* ★ 实验性缓存：服务端返回空历史时，先用本地缓存渲染（避免进入空白） */
     if (!arr.length && _uiCacheEnabled()) {
@@ -55715,25 +55909,32 @@ function _uiCacheWrite(key, msgs) {
     var o = JSON.parse(localStorage.getItem(_UI_CACHE_KEY) || '{}');
     if (!o || o.v !== _UI_CACHE_VER) { o = { v: _UI_CACHE_VER, d: {} }; }
     /* 精简缓存：只保留渲染必需字段，控制体积（单会话最多 60 条） */
-    o.d[key] = (msgs || []).slice(-60).map(function (m) {
+    /* ★ 优化：保留全类型消息字段，按会话裁剪，配额不足时逐级压缩 */
+    function _mapMsg(m) {
       return { msgId: m.msgId, from: m.from, fromName: m.fromName, content: m.content,
-        type: m.type, time: m.time, ts: m.ts, fileId: m.fileId, duration: m.duration,
+        type: m.type, time: m.time, ts: m.ts, fileId: m.fileId, fileName: m.fileName,
+        fileData: (m.type === 'sticker' && m.fileData) ? m.fileData : undefined,
+        duration: m.duration, safetyKind: m.safetyKind, title: m.title,
+        subtitle: m.subtitle, body: m.body, voteId: m.voteId, question: m.question,
+        options: m.options, results: m.results, voters: m.voters,
         recalled: m.recalled, recalledByName: m.recalledByName, mention: m.mention,
-        readUsers: m.readUsers };
-    });
+        isSystemNotice: m.isSystemNotice, readUsers: m.readUsers };
+    }
+    o.d[key] = (msgs || []).slice(-60).map(_mapMsg);
     var ks = Object.keys(o.d);
     if (ks.length > 40) delete o.d[ks[0]];
-    var _s = JSON.stringify(o);
-    try { localStorage.setItem(_UI_CACHE_KEY, _s); }
-    catch (eQ) {
-      /* 配额不足：逐步淘汰最老会话直到写成功 */
-      var _ks2 = Object.keys(o.d);
-      while (_ks2.length > 1) {
-        delete o.d[_ks2.shift()];
-        try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(o)); return; } catch (e2) {}
+    try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(o)); return; } catch (eQ) {
+      /* 配额不足：缩减每会话条数与会话数后重试 */
+      for (var _lim = 30; _lim >= 10; _lim -= 10) {
+        var _trim = { v: _UI_CACHE_VER, d: {} };
+        for (var _ki = 0; _ki < Math.min(ks.length, 15); _ki++) {
+          _trim.d[ks[_ki]] = (o.d[ks[_ki]] || []).slice(-_lim);
+        }
+        try { localStorage.setItem(_UI_CACHE_KEY, JSON.stringify(_trim)); return; } catch (eQ2) {}
       }
-      localStorage.removeItem(_UI_CACHE_KEY);
+      try { localStorage.removeItem(_UI_CACHE_KEY); } catch (eQ3) {}
     }
+    return;
   } catch (e) {}
 }
 function _uiCacheClear() { try { localStorage.removeItem(_UI_CACHE_KEY); } catch (e) {} }
@@ -55890,6 +56091,12 @@ socket.on('history-more', function (payload) {
       });
     }
   });
+
+  /* ★ 全量历史到齐：清空首屏加载态，防止一直显示「正在加载消息…」 */
+  try {
+    if (state._sessionLoading) state._sessionLoading = {};
+    if (state.currentTarget) renderMessages();
+  } catch (eSL) {}
   socket.on('private-message', function (data) {
     var fromId = data.from;
     var _isWxPayNotice = !!data.isWxPayNotice;
@@ -56227,9 +56434,9 @@ socket.on('history-more', function (payload) {
           var _m = {};
           var _src = g.muted || {};
           for (var _k in _src) if (Object.prototype.hasOwnProperty.call(_src,_k)) _m[_k]=_src[_k];
-          if (g.id === 'global_chat' && _m[state.myId] === undefined) _m[state.myId] = true;
+          /* ★ 修复：全站聊天默认免打扰只标记会话免打扰，不写入 g.muted（否则误判为被禁言） */
           return _m;
-        })(), /* ★ 全站共同聊天默认免打扰 */
+        })(),
         allMuted: !!g.allMuted,
         files: g.files || [],
         albums: g.albums || [],
@@ -56240,6 +56447,16 @@ socket.on('history-more', function (payload) {
         disbandedByName: g.disbandedByName || '',
         messages: old && old.messages ? old.messages : []
       };
+      /* ★ 全站共同聊天默认免打扰（独立于群禁言状态） */
+      /* ★ 全站共同聊天默认免打扰：使用统一的 muted_chats 持久化，用户手动切换后不再重置 */
+      if (g.id === 'global_chat') {
+        var _savedMuted = {};
+        try { _savedMuted = JSON.parse(localStorage.getItem('muted_chats') || '{}') || {}; } catch (e) {}
+        if (state.mutedChats['group_global_chat'] === undefined) {
+          state.mutedChats['group_global_chat'] = (_savedMuted['group_global_chat'] === undefined)
+            ? true : !!_savedMuted['group_global_chat'];
+        }
+      }
     }
     state.groups = ng;
     renderContacts();
@@ -56588,11 +56805,63 @@ socket.on('history-more', function (payload) {
     }
   });
   socket.on('qq-vote-updated', function (d) {
+    if (d && d.groupId && state.groups[d.groupId]) state.groups[d.groupId].votes = d.votes || [];
+    /* ★ 同步消息缓存中的投票卡片数据，确保重渲染后仍是最新票数 */
+    try {
+      var _vMap = {};
+      ((d && d.votes) || []).forEach(function (v) { if (v && v.voteId) _vMap[v.voteId] = v; });
+      var _hist = (state.groups[d.groupId] || {}).messages || [];
+      for (var _hi = 0; _hi < _hist.length; _hi++) {
+        var _hm = _hist[_hi];
+        if (_hm && _hm.type === 'vote' && _vMap[_hm.voteId]) {
+          _hm.results = _vMap[_hm.voteId].results;
+          _hm.voters = _vMap[_hm.voteId].voters;
+          _hm.options = _vMap[_hm.voteId].options;
+        }
+      }
+    } catch (eSync) {}
+    /* ★ 确保打开投票弹窗时实时刷新 */
+    try { if (dom.qqVoteModal && dom.qqVoteModal.classList.contains('open')) renderQQVotes(); } catch (eRV2) {}
     var g = state.groups[d.groupId];
     if (g) {
       g.votes = d.votes || [];
       if (dom.qqVoteModal.classList.contains('open')) renderQQVotes();
     }
+    /* ★ 同步刷新消息流中的投票卡片（含票数/百分比/已投票态） */
+    /* ★ 同步刷新消息流中的投票卡片 */
+    try {
+      var _vs = (d && d.votes) || [];
+      var _cards = document.querySelectorAll('.vote-card');
+      for (var _ci = 0; _ci < _cards.length; _ci++) {
+        var _card = _cards[_ci];
+        var _vid = _card.getAttribute('data-vote-id');
+        if (!_vid) continue;
+        var _v = null;
+        for (var _vi = 0; _vi < _vs.length; _vi++) if (_vs[_vi] && _vs[_vi].voteId === _vid) { _v = _vs[_vi]; break; }
+        if (!_v) continue;
+        var _opts = _card.querySelectorAll('[data-vote-opt]');
+        var _total = Array.isArray(_v.voters) ? _v.voters.length : 0;
+        var _did = Array.isArray(_v.voters) && _v.voters.indexOf(state.myId) !== -1;
+        for (var _oi = 0; _oi < _opts.length; _oi++) {
+          var _oe = _opts[_oi];
+          var _on = _oe.getAttribute('data-vote-opt');
+          var _oc = parseInt((_v.results || {})[_on] || 0, 10) || 0;
+          var _op = _total > 0 ? Math.round(_oc / _total * 100) : 0;
+          var _pct = _oe.querySelector('.vc-pct');
+          if (_pct) _pct.textContent = _oc + ' 票 · ' + _op + '%';
+          var _bar = _oe.querySelector('span[style*="width"]');
+          if (_bar) _bar.style.width = _op + '%';
+          if (_did) _oe.style.cursor = 'default';
+        }
+        var _ft = _card.querySelector('.vc-foot');
+        if (_ft) {
+          var _left = _ft.querySelector('span');
+          if (_left) _left.textContent = '共 ' + _total + ' 人已投票';
+          var _btn = _ft.querySelector('.vc-btn');
+          if (_did) { if (_btn) _btn.remove(); var _ok = document.createElement('span'); _ok.textContent = '✅ 已投票'; _ft.appendChild(_ok); }
+        }
+      }
+    } catch (eVC) {}
   });
   socket.on('reconnect-overlay-config', function (d) {
     if (!d) return;
@@ -56638,6 +56907,7 @@ socket.on('history-more', function (payload) {
     }
   });
   socket.on('rename-success', function (d) {
+    try { socket.emit('get-user-list', {}); } catch (e) {}
     if (!d || !d.name) return;
     state.myName = d.name;
     safeStorage.set('lastNickname', d.name);
@@ -57178,9 +57448,13 @@ socket.on('history-more', function (payload) {
     state._netLatency = rtt;
 
     if (!state.netStats) {
-      state.netStats = { samples: [], min: 0, max: 0, avg: 0, count: 0, reconnects: 0 };
+      state.netStats = { samples: [], min: 0, max: 0, avg: 0, count: 0, reconnects: 0, sent: 0, recv: 0, loss: 0 };
     }
     var _ns = state.netStats;
+    /* ★ 丢包率：发出探测数 vs 收到响应数 */
+    _ns.recv = (_ns.recv || 0) + 1;
+    _ns.sent = Math.max(_ns.sent || 0, _ns.recv);
+    _ns.loss = _ns.sent > 0 ? Math.round(((_ns.sent - _ns.recv) / _ns.sent) * 1000) / 10 : 0;
     if (!Array.isArray(_ns.samples)) _ns.samples = [];
     _ns.samples.push(rtt);
     if (_ns.samples.length > 60) _ns.samples.shift();
@@ -57474,6 +57748,8 @@ socket.on('history-more', function (payload) {
   });
 
   socket.on('moment-list', function (d) {
+    state.spaceOffset = (d && d.offset || 0) + ((d && d.moments && d.moments.length) || 0);
+    state.spaceHasMore = !!(d && d.hasMore);
     if (!d || d.targetId !== state.spaceUserId) return;
     state.spaceMoments = d.moments || [];
     state.spaceStats = {
@@ -57485,6 +57761,8 @@ socket.on('history-more', function (payload) {
     renderMomentList();
   });
   socket.on('moment-feed', function (d) {
+    state.spaceOffset = (d && d.offset || 0) + ((d && d.moments && d.moments.length) || 0);
+    state.spaceHasMore = !!(d && d.hasMore);
     if (!d || state.spaceTab !== 'feed') return;
     state.spaceMoments = d.moments || [];
     renderMomentList();
@@ -57800,7 +58078,13 @@ socket.on('history-more', function (payload) {
   });
 
   socket.on('scheduled-added', function (d) {
-    if (d && d.ok && d.id) {
+    if (d && d.ok && d.id && d.task) {
+      state.scheduledMsgs = state.scheduledMsgs || [];
+      state.scheduledMsgs.push(d.task);
+      state.scheduled = state.scheduledMsgs;
+      try { localStorage.setItem('scheduled_msgs', JSON.stringify(state.scheduledMsgs)); } catch (e) {}
+      try { renderScheduledList(); } catch (e2) {}
+      try { renderScheduleSendList(); } catch (e3) {}
       showToast(state.lang === 'en' ? 'Scheduled message saved' : '定时消息已保存');
     }
   });
@@ -57808,13 +58092,22 @@ socket.on('history-more', function (payload) {
   socket.on('scheduled-removed', function (d) {
     if (d && d.ok) {
       state.scheduledMsgs = state.scheduledMsgs.filter(function (s) { return s.id !== d.id; });
+      state.scheduled = state.scheduledMsgs;
       try { localStorage.setItem('scheduled_msgs', JSON.stringify(state.scheduledMsgs)); } catch (e) {}
-      renderScheduledList();
+      try { renderScheduledList(); } catch (e2) {}
+      try { renderScheduleSendList(); } catch (e3) {}
     }
   });
 
   socket.on('scheduled-data', function (d) {
-    if (d && Array.isArray(d.scheduled)) state.scheduledMsgs = d.scheduled;
+    if (d && Array.isArray(d.scheduled)) {
+      state.scheduledMsgs = d.scheduled;
+      state.scheduled = d.scheduled;
+      try { localStorage.setItem('scheduled_msgs', JSON.stringify(state.scheduledMsgs)); } catch (e) {}
+      try { renderScheduledList(); } catch (e2) {}
+      try { renderScheduleSendList(); } catch (e3) {}
+      try { autoPopupScheduled(); } catch (e4) {}
+    }
   });
 
   socket.on('auto-reply-saved', function (d) {
@@ -58953,12 +59246,11 @@ dom.inviteMembersBtn.addEventListener('click', function () {
 
 (function initAdminStats() {
   var tabUsers = document.getElementById('adminTabUsers');
-  var tabStats = document.getElementById('adminTabStats');
   var tabApplies = document.getElementById('adminTabApplies');
   var applyList = document.getElementById('adminApplyList');
   var panel = document.getElementById('adminStatsPanel');
   var listEl = document.getElementById('adminUserList');
-  if (!tabUsers || !tabStats || !panel) return;
+  if (!tabUsers || !panel) return;
 
   var _statsLoading = false;
   function _statsFail(msg) {
@@ -59137,7 +59429,7 @@ dom.inviteMembersBtn.addEventListener('click', function () {
     if (listEl) listEl.style.display = 'none';
     if (applyList) applyList.style.display = '';
     tabUsers.style.background = ''; tabUsers.style.color = '';
-    tabStats.style.background = ''; tabStats.style.color = '';
+    
     tabApplies.style.background = 'var(--bg-btn-primary)'; tabApplies.style.color = '#fff';
     applyList.innerHTML = '<div style="text-align:center;color:var(--text-muted);padding:18px;">加载中…</div>';
     requestApplyLog('', function (d) {
@@ -59152,23 +59444,10 @@ dom.inviteMembersBtn.addEventListener('click', function () {
     if (applyList) applyList.style.display = 'none';
     tabUsers.style.background = 'var(--bg-btn-primary)';
     tabUsers.style.color = '#fff';
-    tabStats.style.background = '';
-    tabStats.style.color = '';
+    
     tabApplies.style.background = ''; tabApplies.style.color = '';
-  }
-  function showStats() {
-    panel.style.display = 'block';
-    if (listEl) listEl.style.display = 'none';
-    if (applyList) applyList.style.display = 'none';
-    tabStats.style.background = 'var(--bg-btn-primary)';
-    tabStats.style.color = '#fff';
-    tabUsers.style.background = '';
-    tabUsers.style.color = '';
-    tabApplies.style.background = ''; tabApplies.style.color = '';
-    loadStats();
   }
   tabUsers.addEventListener('click', showUsers);
-  tabStats.addEventListener('click', showStats);
   tabApplies.addEventListener('click', showApplies);
   showUsers();
 })();
@@ -59222,10 +59501,10 @@ dom.adminModal.addEventListener('click', function (e) {
   if(cb)cb.addEventListener('change',function(){
     try{localStorage.setItem('set_cacheHistory',cb.checked?'1':'0');}catch(e){}
     if(!cb.checked){try{_uiCacheClear();}catch(e){}}
-    showToast(cb.checked?'🧪 本地记录缓存已开启（实验性）':'已关闭并清除本地缓存');
+    showToast(cb.checked?'🧪 浏览器聊天记录缓存已开启（实验性）':'已关闭并清空本地聊天记录与界面缓存');
   });
   if(clr)clr.addEventListener('click',function(){
-    try{_uiCacheClear();showToast('本地缓存已清除');}catch(e){}
+    try{_uiCacheClear();showToast('已清空本地聊天记录与界面缓存');}catch(e){}
   });
 })();
 if (dom.adminGlobalAnnounceBtn) {
@@ -59482,7 +59761,7 @@ function renderAdminPanel() {
       '<option value="' + escapeHtml(t('verifyPreset4')) + '">' + escapeHtml(t('verifyPreset4')) + '</option>' +
       '<option value="' + escapeHtml(t('verifyPreset5')) + '">' + escapeHtml(t('verifyPreset5')) + '</option>' +
       '<option value="' + escapeHtml(t('verifyPreset6')) + '">' + escapeHtml(t('verifyPreset6')) + '</option>' +
-      '</select>';
+    '</select>';
     var verifyBtns =
       '<button class="btn-setvip" data-uid="' + uid + '" data-action="setverify"' +
         ' style="background:#1e88e5;color:#fff;">' + t('verifySetBtn') + '</button>' +
@@ -59756,9 +60035,14 @@ function renderQQFiles() {
     var item = document.createElement('div');
     item.className = 'qq-file-item';
     var up = state.users[f.uploader] ? state.users[f.uploader].name : f.uploader;
-    item.innerHTML = '<span class="file-name">' + escapeHtml(f.fileName) + ' (' + formatFileSize(f.fileSize) + ') - ' + escapeHtml(up) + '</span>' +
+    var _canDel = (f.uploader === state.myId || g.owner === state.myId || state.isAdmin);
+    var _uName = (f.uploader === state.myId) ? '<span class="uploader-name" data-uid="' + escapeHtml(f.uploader) + '" style="color:var(--accent);cursor:pointer;text-decoration:underline;">' + escapeHtml(up) + '</span>' : escapeHtml(up);
+    item.innerHTML = '<span class="file-name">' + escapeHtml(f.fileName) + ' (' + formatFileSize(f.fileSize) + ') - ' + _uName + '</span>' +
       '<button class="download-btn" data-idx="' + i + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;">' +
-        escapeHtml(t('btnDownload')) + '</button>';
+      escapeHtml(t('btnDownload')) + '</button>' +
+      (_canDel ? '<button class="file-del-btn" data-idx="' + i + '" style="background:#fa5151;color:#fff;border:none;padding:2px 10px;border-radius:10px;cursor:pointer;margin-left:6px;">🗑️</button>' : '');
+
+
     list.appendChild(item);
   }
   var btns = list.querySelectorAll('.download-btn');
@@ -59771,7 +60055,20 @@ function renderQQFiles() {
       });
     })(btns[b]);
   }
+  var delBtns = list.querySelectorAll('.file-del-btn');
+  for (var d = 0; d < delBtns.length; d++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = parseInt(btn.dataset.idx, 10);
+        var ff = files[idx];
+        if (!confirm('删除该文件？')) return;
+        state.socket.emit('qq-file-delete', { groupId: state.currentTarget, fileName: ff.fileName });
+      });
+    })(delBtns[d]);
+  }
 }
+
+
 dom.qqAlbumBtn.addEventListener('click', function () {
   if (state.currentType !== 'group') { showToast(t('toastGroupOnly')); return; }
   dom.qqAlbumModal.classList.add('open');
@@ -59821,10 +60118,15 @@ function renderQQAlbum() {
     var item = document.createElement('div');
     item.className = 'qq-album-item';
     var up = state.users[a.uploader] ? state.users[a.uploader].name : a.uploader;
-    item.innerHTML = '<span class="album-name">' + escapeHtml(a.fileName) + ' - ' + escapeHtml(up) + '</span>' +
+    var _canDel = (a.uploader === state.myId || g.owner === state.myId || state.isAdmin);
+    var _uName = (a.uploader === state.myId) ? '<span class="uploader-name" data-uid="' + escapeHtml(a.uploader) + '" style="color:var(--accent);cursor:pointer;text-decoration:underline;">' + escapeHtml(up) + '</span>' : escapeHtml(up);
+    item.innerHTML = '<span class="album-name">' + escapeHtml(a.fileName) + ' - ' + _uName + '</span>' +
       '<button class="preview-btn" data-idx="' + i + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;">' +
-        escapeHtml(t('btnPreview')) + '</button>';
-    list.appendChild(item);
+      escapeHtml(t('btnPreview')) + '</button>' +
+      (_canDel ? '<button class="album-del-btn" data-idx="' + i + '" style="background:#fa5151;color:#fff;border:none;padding:2px 10px;border-radius:10px;cursor:pointer;margin-left:6px;">🗑️</button>' : '');
+
+
+
   }
   var btns = list.querySelectorAll('.preview-btn');
   for (var b = 0; b < btns.length; b++) {
@@ -59835,11 +60137,27 @@ function renderQQAlbum() {
       });
     })(btns[b]);
   }
+  var albDelBtns = list.querySelectorAll('.album-del-btn');
+  for (var d = 0; d < albDelBtns.length; d++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        var idx = parseInt(btn.dataset.idx, 10);
+        var aa = arr[idx];
+        if (!confirm('删除该图片？')) return;
+        state.socket.emit('qq-album-delete', { groupId: state.currentTarget, fileName: aa.fileName });
+      });
+    })(albDelBtns[d]);
+  }
 }
+
+
 dom.qqVoteBtn.addEventListener('click', function () {
   if (state.currentType !== 'group') { showToast(t('toastGroupOnly')); return; }
   dom.qqVoteModal.classList.add('open');
   renderQQVotes();
+  /* ★ 打开投票弹窗时主动补拉群数据，避免投票列表/卡片延迟或空白 */
+  try { if (state.socket && state.socket.connected) state.socket.emit('get-groups', {}); } catch (e) {}
+  setTimeout(function () { try { renderQQVotes(); } catch (e2) {} }, 400);
 });
 dom.closeQQVoteModal.addEventListener('click', function () { dom.qqVoteModal.classList.remove('open'); });
 dom.qqVoteModal.addEventListener('click', function (e) {
@@ -59889,13 +60207,16 @@ function renderQQVotes() {
   }
   for (var i = 0; i < votes.length; i++) {
     var v = votes[i];
+    var v = votes[i];
     var item = document.createElement('div');
     item.className = 'qq-vote-item';
     var creator = state.users[v.creator] ? state.users[v.creator].name : v.creator;
     var total = 0;
     for (var o in v.results) if (v.results.hasOwnProperty(o)) total += v.results[o];
+    var _canDel = (v.creator === state.myId || g.owner === state.myId || state.isAdmin);
+    var _creatorHtml = (v.creator === state.myId) ? '<span class="uploader-name" data-uid="' + escapeHtml(v.creator) + '" style="color:var(--accent);cursor:pointer;text-decoration:underline;">' + escapeHtml(creator) + '</span>' : escapeHtml(creator);
     var html = '<div class="vote-question" style="width:100%;"><strong>' + escapeHtml(v.question) + '</strong>' +
-      escapeHtml(t('qqVoteCreatorPre')) + escapeHtml(creator) + escapeHtml(t('qqVoteCreatorSuf')) + '</div>';
+      escapeHtml(t('qqVoteCreatorPre')) + _creatorHtml + escapeHtml(t('qqVoteCreatorSuf')) + '</div>';
     html += '<div style="font-size:13px;width:100%;">';
     for (var j = 0; j < v.options.length; j++) {
       var opt = v.options[j];
@@ -59910,9 +60231,11 @@ function renderQQVotes() {
       for (var kk = 0; kk < v.options.length; kk++) {
         html += '<option value="' + escapeHtml(v.options[kk]) + '">' + escapeHtml(v.options[kk]) + '</option>';
       }
-      html += '</select><button class="vote-submit" data-vid="' + v.voteId + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;margin-left:4px;">' +
-        escapeHtml(t('btnVote')) + '</button></div>';
-    } else if (hasVoted) {
+      html += '</select><button class="vote-submit" data-vid="' + v.voteId + '" style="background:var(--bg-btn-primary);color:#fff;border:none;padding:2px 12px;border-radius:12px;cursor:pointer;">' +
+        escapeHtml(t('btnVote')) + '</button>' +
+        (_canDel ? '<button class="vote-del-btn" data-vid="' + v.voteId + '" style="background:#fa5151;color:#fff;border:none;padding:2px 10px;border-radius:10px;cursor:pointer;margin-left:6px;">🗑️</button>' : '') +
+        '</div>';
+    } else {
       html += '<div style="color:var(--text-muted);font-size:12px;">' +
         escapeHtml(t('qqVoteDone')) + '</div>';
     }
@@ -59932,6 +60255,33 @@ function renderQQVotes() {
         });
       });
     })(submitBtns[s]);
+  }
+  var delBtns = list.querySelectorAll('.vote-del-btn');
+  for (var d = 0; d < delBtns.length; d++) {
+    (function (btn) {
+      btn.addEventListener('click', function () {
+        var vid = btn.dataset.vid;
+        if (!confirm('删除该投票？')) return;
+        state.socket.emit('qq-vote-delete', { groupId: state.currentTarget, voteId: vid });
+      });
+    })(delBtns[d]);
+  }
+  /* ★ 群文件/相册/投票上传者名字点击打开名片 */
+  if (!window.__qqUploaderNameBound) {
+    window.__qqUploaderNameBound = true;
+    var _boxes = [dom.qqFileList, dom.qqAlbumList, dom.qqVoteList];
+    for (var _bi = 0; _bi < _boxes.length; _bi++) {
+      if (!_boxes[_bi]) continue;
+      (function (box) {
+        box.addEventListener('click', function (e) {
+          var el = e.target && e.target.closest ? e.target.closest('.uploader-name') : null;
+          if (!el) return;
+          e.stopPropagation();
+          var uid = el.getAttribute('data-uid');
+          if (uid && typeof openProfile === 'function') openProfile(uid);
+        });
+      })(_boxes[_bi]);
+    }
   }
 }
 
@@ -60993,12 +61343,18 @@ if (dom.setLanguage) {
   dom.setLanguage.addEventListener('change', function () {
     state.lang = dom.setLanguage.value;
     try { localStorage.setItem('lang', state.lang); } catch (e) {}
+    /* ★ 服务端按语言下发语言包：写 cookie 后刷新以获取对应语言包 */
+    try { document.cookie = 'gwLang=' + encodeURIComponent(state.lang) + ';path=/;max-age=' + (365*86400); } catch (e2) {}
     applyLang();
     var _langName = '简体中文';
     if (state.lang === 'en') _langName = 'English';
     else if (state.lang === 'zh-TW') _langName = '繁體中文';
     else if (state.lang === 'zh-wenyan') _langName = '文言文';
     showToast(t('toastLangChanged') + ' · ' + _langName);
+    /* ★ 服务端仅下发当前语言包：写 cookie 后短暂延迟刷新，加载对应语言包 */
+    setTimeout(function () {
+      try { location.reload(); } catch (e3) {}
+    }, 600);
   });
 }
 
@@ -63124,6 +63480,8 @@ if (state.acrylicSecondary) {
       renderNetworkStatus();
       return;
     }
+    /* ★ 丢包率统计：记录发出的探测数 */
+    state._netSent = (state._netSent || 0) + 1;
     try {
       state.socket.emit('net-ping', { t: Date.now() });
     } catch (e) {}
@@ -64314,6 +64672,40 @@ function showMsgMenuTagPicker(msgId, curTag) {
   }, { width: '380px', confirmText: t('btnSave') });
 }
 
+(function initFeatureSettings() {
+  var btn = document.getElementById('openFeatureSettingsBtn');
+  if (!btn) return;
+  btn.addEventListener('click', function () {
+    var items = [
+      ['🎛️ 界面动效', 'setMotionLevel'],
+      ['⚡ 性能模式', 'setPerfMode'],
+      ['🔔 显示网络状态', 'setShowNetworkStatus'],
+      ['📅 相对时间', 'setContactTimeFormat'],
+      ['👥 好友体系', 'friendAutoAccept'],
+      ['🛡️ 安全中心', 'safetyCenterBtn']
+    ];
+    var html = '<div style="display:flex;flex-direction:column;gap:8px;font-size:13px;">';
+    for (var i = 0; i < items.length; i++) {
+      html += '<div style="display:flex;align-items:center;justify-content:space-between;padding:8px;background:var(--bg-input);border-radius:8px;">' +
+        '<span>' + items[i][0] + '</span>' +
+        '<button type="button" data-go="' + items[i][1] + '" style="padding:3px 10px;border:1px solid var(--border-input);border-radius:8px;background:transparent;color:var(--text-primary);font-size:12px;cursor:pointer;">前往</button></div>';
+    }
+    html += '</div>';
+    showModal('⚙️ 功能设置', html, null, { width: '420px', confirmText: '关闭' });
+    setTimeout(function () {
+      var bs = document.querySelectorAll('[data-go]');
+      for (var b = 0; b < bs.length; b++) (function (el) {
+        el.addEventListener('click', function () {
+          var id = el.getAttribute('data-go');
+          var t = document.getElementById(id);
+          if (t) { try { t.scrollIntoView({ behavior: 'smooth', block: 'center' }); } catch (e) {} }
+          showToast('已定位到「' + id + '」设置项');
+        });
+      })(bs[b]);
+    }, 50);
+  });
+})();
+
 (function initGlobalSearch() {
   var panel = document.createElement('div');
   panel.className = 'global-search-panel';
@@ -64321,6 +64713,12 @@ function showMsgMenuTagPicker(msgId, curTag) {
   panel.innerHTML =
     '<div class="global-search-box">' +
       '<div class="global-search-input-wrap">' +
+        '      <select id="globalSearchScope" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border-input);background:var(--bg-input);color:var(--text-primary);font-size:13px;font-family:inherit;margin-right:8px;">' +
+        '      <option value="all">' + (state.lang === 'en' ? 'All' : '全部') + '</option>' +
+        '      <option value="private">' + (state.lang === 'en' ? 'Private chats' : '私聊') + '</option>' +
+        '      <option value="group">' + (state.lang === 'en' ? 'Group chats' : '群聊') + '</option>' +
+        '      <option value="msg">' + (state.lang === 'en' ? 'Messages' : '消息') + '</option>' +
+        '      </select>' +
         '<span style="font-size:16px;opacity:.55;">🔎</span>' +
         '<input type="text" class="global-search-input" ' +
           'id="globalSearchInput" ' +
@@ -64357,12 +64755,20 @@ function showMsgMenuTagPicker(msgId, curTag) {
         (state.lang === 'en' ? 'Not connected' : '未连接') + '</div>';
       return;
     }
-    state.socket.emit('global-search', { q: q, limit: 60 });
+    var scopeEl = document.getElementById('globalSearchScope');
+    var scope = scopeEl ? scopeEl.value : 'all';
+    state.socket.emit('global-search', { q: q, limit: 60, scope: scope });
   }
 
   inp.addEventListener('input', function () {
     if (_timer) clearTimeout(_timer);
     _timer = setTimeout(doSearch, 320);
+  });
+  /* ★ 修复分类下拉框切换不触发搜索 */
+  var scopeSel0 = document.getElementById('globalSearchScope');
+  if (scopeSel0) scopeSel0.addEventListener('change', function () {
+    if (_timer) clearTimeout(_timer);
+    doSearch();
   });
   inp.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') { e.preventDefault(); close(); }
@@ -64428,13 +64834,9 @@ function showMsgMenuTagPicker(msgId, curTag) {
              原代码只认 'private'/'group'，点击后毫无反应。 */
           var _isGroup = (ttype === 'group' || ttype === 'chat');
           if (ttype === 'user') {
-            if (state.users && state.users[tid]) {
-              selectContact(tid, 'private');
-            } else if (typeof openProfile === 'function') {
-              openProfile(tid);
-            } else if (state.users && state.users[tid]) {
-              selectContact(tid, 'private');
-            }
+            /* ★ 搜索到的用户一律打开名片 */
+            if (typeof openProfile === 'function') openProfile(tid);
+            else if (state.users && state.users[tid]) selectContact(tid, 'private');
           } else if (_isGroup) {
             if (state.groups && state.groups[tid]) selectContact(tid, 'group');
           } else if (state.users && state.users[tid]) {
@@ -64501,9 +64903,15 @@ function showMsgMenuTagPicker(msgId, curTag) {
         if (arr[i].msgId === msgId) { idx = i; break; }
       }
       if (idx === -1) idx = arr.length - 1;
-      var start = Math.max(0, idx - 15);
-      var end = Math.min(arr.length, start + 30);
-      var slice = arr.slice(start, end);
+      var exportAll = confirm(state.lang === 'en' ? 'Export all messages in this chat?' : '导出本会话全部消息？（取消将仅导出最近 50 条）');
+
+      var slice;
+      if (exportAll) {
+        slice = arr;
+      } else {
+        var start = Math.max(0, arr.length - 50);
+        slice = arr.slice(start);
+      }
       var chatName = state.currentType === 'private'
         ? ((state.users[state.currentTarget] &&
             state.users[state.currentTarget].name) || '会话')
@@ -65250,7 +65658,7 @@ function openRedpacketSender() {
       for (var i = 0; i < mem.length; i++) {
         var mu = state.users[mem[i]];
         if (mu && mu.id !== state.myId) {
-          html += '<option value="' + mu.id + '">' + escapeHtml(mu.name) + '</option>';
+        html += '<option value="' + mu.id + '">' + escapeHtml(mu.name) + '</option>';
         }
       }
       rpTargetSelect.innerHTML = html;
@@ -65801,14 +66209,14 @@ function switchSpaceTab(tab, userId) {
 
   if (!state.socket || !state.socket.connected) return;
   if (tab === 'feed') {
-    state.socket.emit('moment-get-feed', { limit: 50 });
+    state.socket.emit('moment-get-feed', { offset: 0, limit: 20 });
   } else if (tab === 'mine') {
-    state.socket.emit('moment-get', { targetId: state.myId, limit: 30 });
+    state.socket.emit('moment-get', { targetId: state.myId, offset: 0, limit: 20 });
   } else if (tab === 'user' && state.spaceUserId) {
     if (state.spaceUserId !== state.myId) {
       state.socket.emit('moment-visit', { targetId: state.spaceUserId });
     }
-    state.socket.emit('moment-get', { targetId: state.spaceUserId, limit: 30 });
+    state.socket.emit('moment-get', { targetId: state.spaceUserId, offset: 0, limit: 20 });
   }
 }
 
@@ -66228,7 +66636,8 @@ function bindMomentEvents() {
     (function (el) {
       el.addEventListener('click', function () {
         var uid = el.dataset.author;
-        if (uid && state.users[uid]) openSpace(uid);
+        if (uid && typeof openProfile === 'function') openProfile(uid);
+        else if (uid && state.users[uid]) openSpace(uid);
       });
     })(names[n]);
   }
@@ -66286,8 +66695,8 @@ if (dom.spaceBackBtn) {
 if (dom.spaceRefreshBtn) {
   dom.spaceRefreshBtn.addEventListener('click', function () {
     if (!state.socket) return;
-    if (state.spaceTab === 'feed') state.socket.emit('moment-get-feed', { limit: 50 });
-    else if (state.spaceUserId) state.socket.emit('moment-get', { targetId: state.spaceUserId, limit: 30 });
+    if (state.spaceTab === 'feed') state.socket.emit('moment-get-feed', { offset: 0, limit: 20 });
+    else if (state.spaceUserId) state.socket.emit('moment-get', { targetId: state.spaceUserId, offset: 0, limit: 20 });
     showToast(t('spaceRefreshDone'));
   });
 }
@@ -66577,6 +66986,42 @@ dom.messageList.addEventListener('click', function (e) {
   if (mid) toggleStar(mid);
 }, true);
 
+
+/* ★ 群投票卡片：点击选项直接投票 */
+dom.messageList.addEventListener('click', function (e) {
+  var el = e.target && e.target.closest ? e.target.closest('.mention[data-mention-name]') : null;
+  if (!el) return;
+  e.stopPropagation();
+  var nm = el.getAttribute('data-mention-name');
+  if (!nm || nm === '@all' || nm === '全体成员') return;
+  var uid = null;
+  for (var _k in state.users) {
+    if (!state.users.hasOwnProperty(_k)) continue;
+    if (state.users[_k] && state.users[_k].name === nm) { uid = _k; break; }
+  }
+  if (uid && typeof openProfile === 'function') openProfile(uid);
+  else showToast('未找到用户：' + nm);
+});
+dom.messageList.addEventListener('click', function (e) {
+  var t0 = e.target;
+  if (!t0 || !t0.closest) return;
+  var card = t0.closest('.vote-card');
+  if (!card) return;
+  e.stopPropagation();
+  e.preventDefault();
+  var vid = card.getAttribute('data-vote-id');
+  var gid = card.getAttribute('data-group-id');
+  if (!vid || !gid) return;
+  if (!state.socket || !state.socket.connected) { showToast('网络未连接'); return; }
+  var optEl = t0.closest('[data-vote-opt]');
+  if (optEl) {
+    var opt = optEl.getAttribute('data-vote-opt');
+    if (!opt) return;
+    if (card.querySelector('.vc-foot .vc-btn') === null) { showToast('你已投过票'); return; }
+    state.socket.emit('qq-vote-submit', { groupId: gid, voteId: vid, option: opt });
+    showToast('已投票：' + opt);
+  }
+}, true);
 dom.messageList.addEventListener('click', function (e) {
   var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
   if (!a) return;
@@ -70028,16 +70473,6 @@ function teardownQualityMonitor() {
   c._callQualityText = '';
 }
 
-function tryRestartIce(reason) {
-  var c = state.call;
-  if (!c.active || !c.pc) return;
-  if (c.status !== 'active') return;
-  var now = Date.now();
-  if (now - (c.lastIceRestartAt || 0) < 30000) return;
-  c.lastIceRestartAt = now;
-  console.log('[Call] ICE restart:', reason);
-  makeCallOffer(true);
-}
 
 window.addEventListener('online', function () {
   if (state.call.active && state.call.status === 'active') {
@@ -73293,6 +73728,7 @@ function _netDetailRefresh() {
   var stats = state.netStats || { samples: [], min: 0, max: 0, avg: 0, count: 0, reconnects: 0 };
   setText('nd-mma', stats.min + ' / ' + stats.max + ' / ' + stats.avg + ' ms');
   setText('nd-count', String(stats.count || 0));
+  setText('nd-loss', (stats.loss || 0) + '%');
   setText('nd-reconnect', String(stats.reconnects || 0));
 
   var bars = '';
@@ -76162,7 +76598,7 @@ setInterval(function () {
       el.addEventListener('change', function () {
         localStorage.setItem(_LS.msgFontWeight, el.value);
         _apply();
-        if (state.currentTarget) renderMessages(true);
+        if (state.currentTarget) renderMessages();
       });
     }
     el = document.getElementById('setMsgAvatarSize');
@@ -76172,7 +76608,7 @@ setInterval(function () {
       el.addEventListener('change', function () {
         localStorage.setItem(_LS.msgAvatarSize, el.value);
         _apply();
-        if (state.currentTarget) renderMessages(true);
+        if (state.currentTarget) renderMessages();
       });
     }
     el = document.getElementById('setMsgBubbleShadow');
@@ -76200,7 +76636,7 @@ setInterval(function () {
       el.addEventListener('change', function () {
         localStorage.setItem(_LS.videoMute, el.checked ? '1' : '0');
         _apply();
-        if (state.currentTarget) renderMessages(true);
+        if (state.currentTarget) renderMessages();
       });
     }
     el = document.getElementById('setCopyWithSender');
@@ -76550,408 +76986,7 @@ window.showWinAlert = showWinAlert;
   setTimeout(_bind, 3000);
 })();
 
-(function initToolkit() {
-  // 强行退出
-  window.__closeForceToolkit = function() {
-    var el = document.getElementById('__forceToolkitOverlay');
-    if (el && el.parentNode) el.parentNode.removeChild(el);
-  };
-
-  // 强行注入：完全重新生成独立的 DOM 树，不依赖页面原有内容
-  window.__openForceToolkit = function() {
-    window.__closeForceToolkit();
-
-    var el = document.createElement('div');
-    el.id = '__forceToolkitOverlay';
-    el.style.cssText = 'position:fixed;top:0;left:0;width:100vw;height:100vh;z-index:2147483647;background:rgba(0,0,0,0.6);backdrop-filter:blur(4px);display:flex;align-items:center;justify-content:center;';
-    
-    var html = '';
-    html += '<div style="background:var(--bg-modal, #fff);width:100%;max-width:680px;height:100%;max-height:600px;border-radius:16px;display:flex;flex-direction:column;box-shadow:0 20px 60px rgba(0,0,0,0.4);overflow:hidden;position:relative;">';
-    
-    // 顶栏
-    html += '<div style="display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--border-modal, #eee);flex-shrink:0;">';
-    html += '<span style="font-size:18px;font-weight:bold;color:var(--text-primary, #333);">🧰 小工具</span>';
-    html += '<div style="flex:1;"></div>';
-    html += '<button id="__ftkX" style="background:none;border:none;font-size:20px;cursor:pointer;color:var(--text-muted, #999);">✕</button>';
-    html += '</div>';
-    
-    // Tab
-    html += '<div style="display:flex;gap:4px;padding:8px 12px;border-bottom:1px solid var(--border-modal, #eee);flex-shrink:0;">';
-    html += '<button class="__ftk-tab active" data-tab="calc" style="padding:6px 12px;border:none;border-radius:8px;background:var(--bg-surface-2, #f0f0f0);color:var(--text-primary, #333);cursor:pointer;font-weight:bold;">🔢 计算器</button>';
-    html += '<button class="__ftk-tab" data-tab="player" style="padding:6px 12px;border:none;border-radius:8px;background:transparent;color:var(--text-secondary, #666);cursor:pointer;">🎵 播放器</button>';
-    html += '<button class="__ftk-tab" data-tab="recorder" style="padding:6px 12px;border:none;border-radius:8px;background:transparent;color:var(--text-secondary, #666);cursor:pointer;">🎤 录音机</button>';
-    html += '<button class="__ftk-tab" data-tab="clock" style="padding:6px 12px;border:none;border-radius:8px;background:transparent;color:var(--text-secondary, #666);cursor:pointer;">⏰ 时钟</button>';
-    html += '</div>';
-    
-    // 内容区
-    html += '<div style="flex:1;overflow-y:auto;position:relative;">';
-    
-    // 1. 计算器面板
-    html += '<div class="__ftk-panel" data-panel="calc" style="display:flex;flex-direction:column;gap:10px;padding:16px;height:100%;box-sizing:border-box;">';
-    html += '<div id="__ftkCalcHist" style="height:40px;text-align:right;color:var(--text-muted, #999);font-size:13px;overflow:hidden;"></div>';
-    html += '<input id="__ftkCalcDisp" readonly style="width:100%;padding:12px;font-size:24px;text-align:right;border:1px solid var(--border-input, #ddd);border-radius:10px;background:var(--bg-input, #fff);color:var(--text-primary, #333);outline:none;box-sizing:border-box;">';
-    html += '<div id="__ftkCalcSci" style="display:grid;grid-template-columns:repeat(5,1fr);gap:6px;"></div>';
-    html += '<div id="__ftkCalcBasic" style="display:grid;grid-template-columns:repeat(4,1fr);gap:6px;flex:1;"></div>';
-    html += '</div>';
-    
-    // 2. 播放器面板
-    html += '<div class="__ftk-panel" data-panel="player" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;height:100%;box-sizing:border-box;">';
-    html += '<div style="font-size:48px;">🎵</div>';
-    html += '<button id="__ftkPlayerPick" style="padding:10px 20px;border:none;border-radius:20px;background:var(--bg-btn-primary, #07c160);color:#fff;font-size:14px;cursor:pointer;">📂 选择本地音频</button>';
-    html += '<audio id="__ftkPlayerAudio" controls style="width:100%;max-width:400px;"></audio>';
-    html += '</div>';
-    
-    // 3. 录音机面板
-    html += '<div class="__ftk-panel" data-panel="recorder" style="display:none;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px;height:100%;box-sizing:border-box;">';
-    html += '<div id="__ftkRecStatus" style="font-size:15px;color:var(--text-secondary, #666);">准备录音</div>';
-    html += '<div style="display:flex;gap:12px;">';
-    html += '<button id="__ftkRecStart" style="padding:10px 20px;border:none;border-radius:20px;background:var(--bg-btn-primary, #07c160);color:#fff;cursor:pointer;">⏺ 开始</button>';
-    html += '<button id="__ftkRecStop" disabled style="padding:10px 20px;border:none;border-radius:20px;background:var(--bg-btn-danger, #fa5151);color:#fff;cursor:pointer;opacity:0.5;">⏹ 停止</button>';
-    html += '</div>';
-    html += '<audio id="__ftkRecAudio" controls style="display:none;width:100%;max-width:400px;"></audio>';
-    html += '</div>';
-    
-    // 4. 高级日历时钟面板
-    html += '<div class="__ftk-panel" data-panel="clock" style="display:none;height:100%;box-sizing:border-box;padding:16px;overflow-y:auto;">';
-    html += '<div id="__ftkClockContainer" style="max-width:380px;margin:0 auto;"></div>';
-    html += '</div>';
-    
-    html += '</div>'; // 内容区结束
-    
-    // 底部强行退出按钮
-    html += '<div style="padding:12px 16px;border-top:1px solid var(--border-modal, #eee);flex-shrink:0;text-align:center;background:var(--bg-app, #fff);">';
-    html += '<button id="__ftkExit" style="width:100%;padding:12px;border:none;border-radius:12px;background:#fa5151;color:#fff;font-size:16px;font-weight:bold;cursor:pointer;box-shadow:0 4px 12px rgba(250,81,81,0.3);">🚪 强行退出小工具</button>';
-    html += '</div>';
-    
-    html += '</div>'; // 容器结束
-
-    el.innerHTML = html;
-    document.body.appendChild(el);
-    
-    // --- 绑定退出 ---
-    document.getElementById('__ftkX').onclick = window.__closeForceToolkit;
-    document.getElementById('__ftkExit').onclick = window.__closeForceToolkit;
-    
-    // --- Tab 切换 ---
-    var tabs = el.querySelectorAll('.__ftk-tab');
-    var panels = el.querySelectorAll('.__ftk-panel');
-    for (var i = 0; i < tabs.length; i++) {
-      (function(tab) {
-        tab.onclick = function() {
-          var t = tab.getAttribute('data-tab');
-          for (var j = 0; j < tabs.length; j++) {
-            tabs[j].classList.toggle('active', tabs[j] === tab);
-            tabs[j].style.background = (tabs[j] === tab) ? 'var(--bg-surface-2, #f0f0f0)' : 'transparent';
-            tabs[j].style.color = (tabs[j] === tab) ? 'var(--text-primary, #333)' : 'var(--text-secondary, #666)';
-            tabs[j].style.fontWeight = (tabs[j] === tab) ? 'bold' : 'normal';
-          }
-          for (var k = 0; k < panels.length; k++) {
-            var on = panels[k].getAttribute('data-panel') === t;
-            panels[k].style.display = on ? (t === 'calc' ? 'flex' : (t === 'clock' ? 'block' : 'flex')) : 'none';
-          }
-        };
-      })(tabs[i]);
-    }
-    
-    // ==========================================
-    // 1. 计算器（完美支持 1π、2(3) 等隐式乘号）
-    // ==========================================
-    var calcDisp = document.getElementById('__ftkCalcDisp');
-    var calcHist = document.getElementById('__ftkCalcHist');
-    var calcSci = document.getElementById('__ftkCalcSci');
-    var calcBasic = document.getElementById('__ftkCalcBasic');
-    var expr = '', ans = 0, useDeg = true, degBtn = null;
-    calcDisp.value = '0';
-    
-    function makeCalcBtn(txt, isSci) {
-      var b = document.createElement('button');
-      b.textContent = txt;
-      b.style.cssText = 'padding:' + (isSci ? '8px 0' : '12px 0') + ';border:none;border-radius:8px;font-size:' + (isSci ? '13px' : '18px') + ';font-family:inherit;cursor:pointer;background:var(--bg-surface-2, #f0f0f0);color:var(--text-primary, #333);';
-      if (txt === '=') { b.style.background = 'var(--bg-btn-primary, #07c160)'; b.style.color = '#fff'; }
-      if (txt === 'DEG' || txt === 'RAD') { b.style.color = 'var(--accent, #07c160)'; degBtn = b; }
-      b.onclick = function() {
-        var k = txt;
-        if (k === 'C') { expr = ''; calcDisp.value = '0'; return; }
-        if (k === '⌫') { expr = expr.slice(0, -1); calcDisp.value = expr || '0'; return; }
-        if (k === '±') { if(!expr)expr='-'; else if(expr.charAt(0)==='-')expr=expr.slice(1); else expr='-'+expr; calcDisp.value = expr||'0'; return; }
-        if (k === 'DEG') { useDeg = !useDeg; if(degBtn) degBtn.textContent = useDeg?'DEG':'RAD'; return; }
-        if (k === '=') {
-          var raw = String(expr || '').trim();
-          if (!raw) return;
-          try {
-            var implied = raw;
-            implied = implied.replace(/(\d)(?=[πe(√a-zA-Z])/g, '$1*');
-            implied = implied.replace(/(\))(?=[\dπe(√a-zA-Z])/g, '$1*');
-            implied = implied.replace(/(π|e)(?=[\dπe(√a-zA-Z])/g, '$1*');
-            
-            var safe = implied.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-')
-              .replace(/π/g, 'Math.PI').replace(/√/g, 'sqrt').replace(/\bANS\b/g, '__ans')
-              .replace(/\^/g, '**').replace(/%/g, '/100')
-              .replace(/(\d+(?:\.\d+)?)!/g, 'fact($1)')
-              .replace(/(^|[^a-zA-Z0-9_])e([^a-zA-Z0-9_]|$)/g, '$1Math.E$2');
-              
-            if (!/^[0-9+\-*/().,\sA-Za-z_]+$/.test(safe)) throw 0;
-            
-            var fn = new Function('sin','cos','tan','asin','acos','atan','log','ln','sqrt','fact','__ans','"use strict";return (' + safe + ');');
-            var r = fn(
-              function(x){return Math.sin(useDeg?x*Math.PI/180:x)},
-              function(x){return Math.cos(useDeg?x*Math.PI/180:x)},
-              function(x){return Math.tan(useDeg?x*Math.PI/180:x)},
-              function(x){var v=Math.asin(x);return useDeg?v*180/Math.PI:v},
-              function(x){var v=Math.acos(x);return useDeg?v*180/Math.PI:v},
-              function(x){var v=Math.atan(x);return useDeg?v*180/Math.PI:v},
-              function(x){return Math.log10(x)}, function(x){return Math.log(x)},
-              function(x){return Math.sqrt(x)},
-              function(n){ n=Number(n); if(n<0||n>170||n%1!==0) throw 0; var r=1; for(var i=2;i<=n;i++) r*=i; return r; },
-              ans
-            );
-            if (typeof r !== 'number' || !isFinite(r)) throw 0;
-            
-            var out = Math.round(r * 1e12) / 1e12;
-            ans = out;
-            if (calcHist) {
-              var it = document.createElement('div');
-              it.textContent = raw + ' = ' + out;
-              it.style.cssText = 'cursor:pointer;padding:1px 4px;';
-              it.onclick = function() { expr = raw; calcDisp.value = expr; };
-              calcHist.insertBefore(it, calcHist.firstChild);
-              if (calcHist.children.length > 6) calcHist.removeChild(calcHist.lastChild);
-            }
-            expr = String(out);
-            calcDisp.value = expr;
-          } catch (e) { calcDisp.value = '错误'; expr = ''; }
-          return;
-        }
-        if (expr.length > 200) expr = expr.slice(-200);
-        expr += k;
-        calcDisp.value = expr;
-      };
-      return b;
-    }
-    
-    var sciKeys = [['sin(','cos(','tan(','log(','ln('],['√(','^','!','e','ANS'],['asin(','acos(','atan(','DEG','π']];
-    var basicKeys = [['C','⌫','(',')'],['7','8','9','÷'],['4','5','6','×'],['1','2','3','−'],['0','.','%','+'],['±','ANS','π','=']];
-    for(var i=0;i<sciKeys.length;i++) for(var j=0;j<sciKeys[i].length;j++) calcSci.appendChild(makeCalcBtn(sciKeys[i][j],true));
-    for(var i=0;i<basicKeys.length;i++) for(var j=0;j<basicKeys[i].length;j++) calcBasic.appendChild(makeCalcBtn(basicKeys[i][j],false));
-    
-    // ==========================================
-    // 2. 播放器
-    // ==========================================
-    document.getElementById('__ftkPlayerPick').onclick = function() {
-      var inp = document.createElement('input');
-      inp.type = 'file'; inp.accept = 'audio/*';
-      inp.onchange = function() {
-        var f = this.files[0]; if (!f) return;
-        var a = document.getElementById('__ftkPlayerAudio');
-        a.src = URL.createObjectURL(f);
-        a.play().catch(function(){});
-      };
-      inp.click();
-    };
-    
-    // ==========================================
-    // 3. 录音机
-    // ==========================================
-    var recStart = document.getElementById('__ftkRecStart');
-    var recStop = document.getElementById('__ftkRecStop');
-    var recAudio = document.getElementById('__ftkRecAudio');
-    var recStatus = document.getElementById('__ftkRecStatus');
-    var mediaRecorder = null, chunks = [], recStream = null;
-    
-    recStart.onclick = function() {
-      navigator.mediaDevices.getUserMedia({ audio: true }).then(function(stream) {
-        recStream = stream;
-        try { mediaRecorder = new MediaRecorder(stream); } catch (e) { mediaRecorder = new MediaRecorder(stream, { mimeType: 'audio/webm' }); }
-        chunks = [];
-        mediaRecorder.ondataavailable = function(e) { if (e.data && e.data.size > 0) chunks.push(e.data); };
-        mediaRecorder.onstop = function() {
-          var blob = new Blob(chunks, { type: 'audio/webm' });
-          recAudio.src = URL.createObjectURL(blob);
-          recAudio.style.display = 'block';
-          recStatus.textContent = '录音完成，可试听';
-          recStart.disabled = false; recStop.disabled = true; recStop.style.opacity = '0.5';
-          if (recStream) { recStream.getTracks().forEach(function(t){ t.stop(); }); recStream = null; }
-        };
-        mediaRecorder.start();
-        recStatus.textContent = '🎙️ 正在录音...';
-        recStart.disabled = true; recStop.disabled = false; recStop.style.opacity = '1'; recAudio.style.display = 'none';
-      }).catch(function() { recStatus.textContent = '❌ 无法访问麦克风'; });
-    };
-    
-    recStop.onclick = function() {
-      if (mediaRecorder && mediaRecorder.state === 'recording') mediaRecorder.stop();
-    };
-    
-    // ==========================================
-    // 4. 高级日历 & 专注时钟（强行内置）
-    // ==========================================
-    var clockContainer = document.getElementById('__ftkClockContainer');
-    var cHtml = '';
-    cHtml += '<style>';
-    cHtml += '.tc-container { background: #222; border-radius: 16px; width: 100%; margin: 0 auto; color: #fff; font-family: -apple-system, sans-serif; display: flex; flex-direction: column; overflow: hidden; box-shadow: 0 10px 30px rgba(0,0,0,0.5); }';
-    cHtml += '.tc-header { padding: 24px 24px 16px; position: relative; border-bottom: 1px solid rgba(255,255,255,0.05); }';
-    cHtml += '.tc-time { font-size: 46px; font-weight: 600; letter-spacing: -1px; line-height: 1.1; font-variant-numeric: tabular-nums; margin-bottom: 6px; }';
-    cHtml += '.tc-date { font-size: 14px; color: #aaa; }';
-    cHtml += '.tc-toggle { position: absolute; right: 24px; top: 24px; width: 28px; height: 28px; border-radius: 8px; background: rgba(255,255,255,0.1); border: none; color: #fff; cursor: pointer; display: flex; align-items: center; justify-content: center; font-size: 12px; }';
-    cHtml += '.tc-calendar { padding: 16px 24px 20px; display: block; }';
-    cHtml += '.tc-cal-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; }';
-    cHtml += '.tc-cal-title { font-size: 16px; font-weight: 600; color: #ddd; }';
-    cHtml += '.tc-cal-nav { display: flex; gap: 6px; }';
-    cHtml += '.tc-cal-nav button { background: none; border: none; color: #aaa; cursor: pointer; font-size: 12px; padding: 4px; }';
-    cHtml += '.tc-weekdays { display: grid; grid-template-columns: repeat(7, 1fr); text-align: center; font-size: 12px; color: #888; margin-bottom: 8px; }';
-    cHtml += '.tc-days { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }';
-    cHtml += '.tc-day { height: 42px; display: flex; flex-direction: column; align-items: center; justify-content: center; border-radius: 10px; cursor: pointer; }';
-    cHtml += '.tc-day .d-solar { font-size: 16px; font-weight: 500; line-height: 1.2; color: #eee; }';
-    cHtml += '.tc-day .d-lunar { font-size: 10px; color: #777; line-height: 1.2; transform: scale(0.9); }';
-    cHtml += '.tc-day.today { background: #007aff; color: #fff; box-shadow: 0 4px 12px rgba(0,122,255,0.4); }';
-    cHtml += '.tc-day.today .d-solar { color: #fff; }';
-    cHtml += '.tc-day.today .d-lunar { color: rgba(255,255,255,0.8); }';
-    cHtml += '.tc-focus { background: #2a2a2a; padding: 16px 20px; display: flex; justify-content: space-between; align-items: center; border-top: 1px solid rgba(255,255,255,0.05); }';
-    cHtml += '.tc-focus-left { display: flex; align-items: center; gap: 12px; }';
-    cHtml += '.tc-focus-btn { width: 28px; height: 28px; border-radius: 6px; border: none; background: rgba(255,255,255,0.1); color: #eee; cursor: pointer; font-size: 16px; }';
-    cHtml += '.tc-focus-time { font-size: 15px; font-weight: 600; min-width: 80px; text-align: center; }';
-    cHtml += '.tc-focus-start { background: rgba(255,255,255,0.15); border: none; color: #fff; padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }';
-    cHtml += '</style>';
-    
-    cHtml += '<div class="tc-container">';
-    cHtml += '  <div class="tc-header">';
-    cHtml += '    <div class="tc-time" id="tcTime">00:00:00</div>';
-    cHtml += '    <div class="tc-date" id="tcDate">1月1日</div>';
-    cHtml += '    <button class="tc-toggle" id="tcToggle">▲</button>';
-    cHtml += '  </div>';
-    cHtml += '  <div class="tc-calendar" id="tcCalendar" style="display:none;">';
-    cHtml += '    <div class="tc-cal-head">';
-    cHtml += '      <div class="tc-cal-title" id="tcCalTitle">2026年</div>';
-    cHtml += '      <div class="tc-cal-nav">';
-    cHtml += '        <button id="tcPrevBtn">◀</button>';
-    cHtml += '        <button id="tcNextBtn">▶</button>';
-    cHtml += '      </div>';
-    cHtml += '    </div>';
-    cHtml += '    <div class="tc-weekdays"><span>一</span><span>二</span><span>三</span><span>四</span><span>五</span><span>六</span><span>日</span></div>';
-    cHtml += '    <div class="tc-days" id="tcDays"></div>';
-    cHtml += '  </div>';
-    cHtml += '  <div class="tc-focus">';
-    cHtml += '    <div class="tc-focus-left">';
-    cHtml += '      <button class="tc-focus-btn" id="tcFocusMinus">-</button>';
-    cHtml += '      <span class="tc-focus-time" id="tcFocusTime">30 分钟</span>';
-    cHtml += '      <button class="tc-focus-btn" id="tcFocusPlus">+</button>';
-    cHtml += '    </div>';
-    cHtml += '    <button class="tc-focus-start" id="tcFocusStart">▶ 开始</button>';
-    cHtml += '  </div>';
-    cHtml += '</div>';
-
-    clockContainer.innerHTML = cHtml;
-    
-    var tcTime = document.getElementById('tcTime');
-    var tcDate = document.getElementById('tcDate');
-    var tcToggle = document.getElementById('tcToggle');
-    var tcCal = document.getElementById('tcCalendar');
-    var tcTitle = document.getElementById('tcCalTitle');
-    var tcDays = document.getElementById('tcDays');
-    var tcFMinus = document.getElementById('tcFocusMinus');
-    var tcFPlus = document.getElementById('tcFocusPlus');
-    var tcFTime = document.getElementById('tcFocusTime');
-    var tcFStart = document.getElementById('tcFocusStart');
-    
-    var viewDate = new Date(), focusMins = 30, focusTimer = null, focusLeft = 0, isFocus = false;
-    
-    function pad(n) { return n < 10 ? '0'+n : n; }
-    
-    function renderCal() {
-      var y = viewDate.getFullYear(), m = viewDate.getMonth();
-      tcTitle.textContent = y + '年' + (m+1) + '月';
-      var firstDay = new Date(y, m, 1).getDay();
-      var startDay = firstDay === 0 ? 6 : firstDay - 1;
-      var daysInMonth = new Date(y, m+1, 0).getDate();
-      var html = '';
-      for (var i=0; i<startDay; i++) html += '<div class="tc-day"></div>';
-      var today = new Date();
-      for (var d=1; d<=daysInMonth; d++) {
-        var isToday = (today.getFullYear()===y && today.getMonth()===m && today.getDate()===d);
-        html += '<div class="tc-day ' + (isToday?'today':'') + '"><span class="d-solar">'+d+'</span><span class="d-lunar">'+(isToday?'今天':'')+'</span></div>';
-      }
-      tcDays.innerHTML = html;
-    }
-    
-    tcToggle.onclick = function() {
-      if (tcCal.style.display === 'none') { tcCal.style.display = 'block'; tcToggle.textContent = '▼'; }
-      else { tcCal.style.display = 'none'; tcToggle.textContent = '▲'; }
-    };
-    
-    document.getElementById('tcPrevBtn').onclick = function() { viewDate.setMonth(viewDate.getMonth()-1); renderCal(); };
-    document.getElementById('tcNextBtn').onclick = function() { viewDate.setMonth(viewDate.getMonth()+1); renderCal(); };
-    
-    function tick() {
-      if (isFocus) return;
-      var d = new Date();
-      tcTime.textContent = pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
-      tcDate.textContent = (d.getMonth()+1) + '月' + d.getDate() + '日，星期' + ['日','一','二','三','四','五','六'][d.getDay()];
-    }
-    
-    tcFMinus.onclick = function() { if (isFocus) return; focusMins = Math.max(5, focusMins-5); tcFTime.textContent = focusMins + ' 分钟'; };
-    tcFPlus.onclick = function() { if (isFocus) return; focusMins = Math.min(120, focusMins+5); tcFTime.textContent = focusMins + ' 分钟'; };
-    
-    tcFStart.onclick = function() {
-      if (isFocus) {
-        isFocus = false;
-        clearInterval(focusTimer);
-        tcFStart.textContent = '▶ 开始';
-        tcTime.style.color = '#fff';
-        tick();
-        return;
-      }
-      isFocus = true;
-      focusLeft = focusMins * 60;
-      tcFStart.textContent = '⏸ 停止';
-      tcTime.style.color = '#007aff';
-      
-      function upF() {
-        if (focusLeft <= 0) {
-          clearInterval(focusTimer);
-          isFocus = false;
-          tcFStart.textContent = '▶ 开始';
-          tcTime.style.color = '#fff';
-          alert('🎉 专注完成！');
-          tick();
-          return;
-        }
-        tcTime.textContent = pad(Math.floor(focusLeft/60)) + ':' + pad(focusLeft%60);
-        tcDate.textContent = '🍅 保持专注...';
-        focusLeft--;
-      }
-      upF();
-      focusTimer = setInterval(upF, 1000);
-    };
-    
-    tick();
-    setInterval(tick, 1000);
-    renderCal();
-  };
-
-  // 捕获全局点击（强行注入拦截）
-  window.addEventListener('click', function(e) {
-    var t = e.target;
-    if (!t || !t.closest) return;
-    if (t.closest('#toolkitBtn, #mpToolkitBtn, [data-open-toolkit]')) {
-      e.preventDefault();
-      e.stopPropagation();
-      if (typeof window.__closeMoreMenus === 'function') window.__closeMoreMenus();
-      window.__openForceToolkit();
-    }
-  }, true);
-
-  // 捕获全局 Esc 退出
-  document.addEventListener('keydown', function(e) {
-    if (e.key === 'Escape' && document.getElementById('__forceToolkitOverlay')) {
-      e.preventDefault();
-      window.__closeForceToolkit();
-    }
-  });
-})();
-
-/* ============================================================
-   极简原生桌面通知（无需 Service Worker）
-   ============================================================ */
+/* 极简原生桌面通知 */
 (function initNativeNotifyClient() {
   var card     = document.getElementById('pushSubCard');
   var btn      = document.getElementById('pushSubBtn');
@@ -77043,8 +77078,7 @@ window.showWinAlert = showWinAlert;
   }
 })();
 
-
-/* ===== ★ v0.38.0：选中文本浮动翻译按钮（覆盖公告/名片/动态/输入框等所有文本） ===== */
+/* ===== 选中文本浮动翻译按钮（覆盖公告/名片/动态/输入框等所有文本） ===== */
 (function initSelectionTranslate() {
   var btn = null, selText = '', hideT = null;
   function hide() { if (btn && btn.parentNode) btn.parentNode.removeChild(btn); btn = null; }
@@ -77098,7 +77132,8 @@ window.showWinAlert = showWinAlert;
     if (btn && e.target !== btn && !(e.target && e.target.closest && e.target.closest('#trLangPicker'))) hide();
   });
 })();
-/* ===== ★ v0.43.0：公告弹窗（主界面） ===== */
+
+/* ===== 公告弹窗（主界面） ===== */
 var _noticeShown = false;
 function showSiteNoticeIfNeeded() {
   if (_noticeShown) return;
@@ -77145,7 +77180,243 @@ setTimeout(function () {
   }, 500);
   setTimeout(function () { clearInterval(_chk); }, 15000);
 }, 800);
+(function initToolkit() {
+  var modal = document.getElementById('toolkitModal');
+  if (!modal) return;
+  function open() { modal.classList.add('open'); }
+  function close() { modal.classList.remove('open'); }
+  var btn = document.getElementById('toolkitBtn');
+  var mp = document.getElementById('mpToolkitBtn');
+  if (btn) btn.addEventListener('click', open);
+  if (mp) mp.addEventListener('click', open);
+  var cb = document.getElementById('toolkitCloseBtn');
+  if (cb) cb.addEventListener('click', close);
+  modal.addEventListener('click', function (e) {
+    if (typeof isEventOnOverlayBackground === 'function' ? isEventOnOverlayBackground(e, modal) : e.target === modal) close();
+  });
+  /* 标签切换 */
+  var tabs = modal.querySelectorAll('.toolkit-tab');
+  var panels = modal.querySelectorAll('.toolkit-panel');
+  for (var i = 0; i < tabs.length; i++) {
+    (function (tab) {
+      tab.addEventListener('click', function () {
+        var tool = tab.getAttribute('data-tool');
+        for (var j = 0; j < tabs.length; j++) tabs[j].classList.toggle('active', tabs[j] === tab);
+        for (var k = 0; k < panels.length; k++) {
+          var on = panels[k].getAttribute('data-panel') === tool;
+          panels[k].classList.toggle('active', on);
+          panels[k].style.display = on ? (tool === 'calc' ? 'flex' : 'flex') : 'none';
+        }
+        if (tool === 'clock') updateClock();
+      });
+    })(tabs[i]);
+  }
+  /* 计算器（安全表达式求值，仅数字与运算符） */
+  var disp = document.getElementById('tkCalcDisplay');
+  var hist = document.getElementById('tkCalcHistory');
+  var sci = document.getElementById('tkCalcSciKeys');
+  var basic = document.getElementById('tkCalcBasicKeys');
+  function append(v) { if (disp) disp.value += v; }
+  function calcSafe(expr) {
+    /* ★ 安全：仅允许数字、运算符与白名单函数名，拒绝任意代码注入 */
+    expr = String(expr || "");
+    if (/[^0-9+\-*\/().%\sπsqrtincosatlg]/i.test(expr)) return "错误";
+    if (/[a-z]/i.test(expr.replace(/(sqrt|sin|cos|tan|log)/gi, ""))) return "错误";
+    var s = expr.replace(/π/g, "Math.PI").replace(/sqrt/g, "Math.sqrt")
+      .replace(/sin/g, "Math.sin").replace(/cos/g, "Math.cos")
+      .replace(/tan/g, "Math.tan").replace(/log/g, "Math.log10")
+      .replace(/(\d+\.?\d*)%/g, "($1/100)");
+    if (!/^[0-9+\-*\/().\sMath.PIsqrtincosatlg]+$/i.test(s)) return "错误";
+    try {
+      var v = Function('"use strict";return (' + s + ')')();
+      if (typeof v !== "number" || !isFinite(v)) return "错误";
+      return String(Math.round(v * 1e10) / 1e10);
+    } catch (err) { return "错误"; }
+  }
+  function keyBtn(label, val, cls) {
+    var b = document.createElement('button');
+    b.type = 'button'; b.textContent = label;
+    b.className = 'toolkit-btn' + (cls ? ' ' + cls : '');
+    b.addEventListener('click', function () {
+      if (val === 'C') { if (disp) disp.value = ''; return; }
+      if (val === '⌫') { if (disp) disp.value = disp.value.slice(0, -1); return; }
+      if (val === '=') {
+        var r = calcSafe(disp ? disp.value : '');
+        if (hist && disp) hist.textContent = disp.value + ' = ' + r;
+        if (disp) disp.value = r;
+        return;
+      }
+      append(val);
+    });
+    return b;
+  }
+  if (sci) {
+    ['π','sqrt(','sin(','cos(','tan(','log(','(',')','%','e'].forEach(function (k) {
+      sci.appendChild(keyBtn(k, k));
+    });
+  }
+  if (basic) {
+    ['7','8','9','/','4','5','6','*','1','2','3','-','C','0','⌫','+'].forEach(function (k) {
+      basic.appendChild(keyBtn(k, k));
+    });
+    var eq = keyBtn('=', '=');
+    eq.style.gridColumn = 'span 4';
+    basic.appendChild(eq);
+  }
+  if (disp) disp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); var eqBtn = basic && basic.querySelector('button:last-child'); if (eqBtn) eqBtn.click(); } });
+  /* 播放器 */
+  var audioPick = document.getElementById('toolkitAudioPickBtn');
+  var audioFile = document.getElementById('toolkitAudioFile');
+  var audio = document.getElementById('toolkitAudio');
+  if (audioPick && audioFile) audioPick.addEventListener('click', function () { audioFile.click(); });
+  if (audioFile && audio) audioFile.addEventListener('change', function () {
+    var f = audioFile.files[0];
+    if (!f) return;
+    if (audio.src && audio.src.indexOf('blob:') === 0) URL.revokeObjectURL(audio.src);
+    audio.src = URL.createObjectURL(f);
+    audio.play().catch(function () {});
+  });
+  /* 录音机 */
+  var recStart = document.getElementById('toolkitRecStartBtn');
+  var recStop = document.getElementById('toolkitRecStopBtn');
+  var recStatus = document.getElementById('toolkitRecStatus');
+  var recAudio = document.getElementById('toolkitRecAudio');
+  var rec = null, chunks = [], stream = null;
+  if (recStart) recStart.addEventListener('click', function () {
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      if (recStatus) recStatus.textContent = '当前环境不支持录音';
+      return;
+    }
+    navigator.mediaDevices.getUserMedia({ audio: true }).then(function (s) {
+      stream = s; chunks = [];
+      rec = new MediaRecorder(s);
+      rec.ondataavailable = function (e) { if (e.data && e.data.size) chunks.push(e.data); };
+      rec.onstop = function () {
+        if (stream) { stream.getTracks().forEach(function (t) { t.stop(); }); stream = null; }
+        var blob = new Blob(chunks, { type: rec.mimeType || 'audio/webm' });
+        if (recAudio) { recAudio.src = URL.createObjectURL(blob); recAudio.style.display = 'block'; }
+        if (recStatus) recStatus.textContent = '录音完成';
+        if (recStart) recStart.disabled = false;
+        if (recStop) recStop.disabled = true;
+      };
+      rec.start();
+      if (recStatus) recStatus.textContent = '录音中…';
+      if (recStart) recStart.disabled = true;
+      if (recStop) recStop.disabled = false;
+    }).catch(function () { if (recStatus) recStatus.textContent = '麦克风权限被拒绝'; });
+  });
+  if (recStop) recStop.addEventListener('click', function () { if (rec && rec.state !== 'inactive') rec.stop(); });
+  /* 时钟 */
+  var clockTime = document.getElementById('toolkitClockTime');
+  var clockDate = document.getElementById('toolkitClockDate');
+  function updateClock() {
+    var d = new Date(Date.now() + (typeof state !== 'undefined' && state.clockOffset ? state.clockOffset : 0));
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    if (clockTime) clockTime.textContent = p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+    if (clockDate) clockDate.textContent = d.getFullYear() + '年' + (d.getMonth() + 1) + '月' + d.getDate() + '日 ' +
+      ['星期日','星期一','星期二','星期三','星期四','星期五','星期六'][d.getDay()];
+  }
+  setInterval(updateClock, 1000);
+  updateClock();
+})();
 console.log('🚀 客户端已加载，等待登录');
+
+/* ★ 跨年彩蛋：高级全屏星空粒子 + 毛玻璃祝福卡 + 自动淡入淡出 */
+(function initNewYearEasterEgg() {
+  var now = new Date(Date.now() + (typeof state !== 'undefined' && state.clockOffset ? state.clockOffset : 0));
+  var isEve = (now.getMonth() === 11 && now.getDate() === 31 && now.getHours() >= 23 && now.getMinutes() >= 50);
+  var isDay = (now.getMonth() === 0 && now.getDate() === 1);
+  if (!isEve && !isDay) return;
+  if (document.getElementById('__nyEgg')) return;
+  var targetYear = isDay ? now.getFullYear() : now.getFullYear() + 1;
+
+  var ov = document.createElement('div');
+  ov.id = '__nyEgg';
+  ov.style.cssText = 'position:fixed;inset:0;z-index:2147483000;pointer-events:none;' +
+    'display:flex;align-items:center;justify-content:center;opacity:0;transition:opacity .9s ease;' +
+    'background:radial-gradient(ellipse at 50% 30%,rgba(255,180,80,.18),rgba(20,12,48,.72) 60%,rgba(8,6,24,.9));';
+  var cv = document.createElement('canvas');
+  cv.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;';
+  ov.appendChild(cv);
+
+  var card = document.createElement('div');
+  card.style.cssText = 'pointer-events:auto;position:relative;text-align:center;padding:38px 52px;border-radius:26px;' +
+    'background:rgba(255,255,255,.08);backdrop-filter:blur(22px) saturate(160%);-webkit-backdrop-filter:blur(22px) saturate(160%);' +
+    'border:1px solid rgba(255,255,255,.22);box-shadow:0 24px 80px rgba(0,0,0,.45),inset 0 1px 0 rgba(255,255,255,.3);' +
+    'color:#fff;font-family:inherit;max-width:92vw;transform:translateY(18px) scale(.96);transition:transform .9s cubic-bezier(.16,1,.3,1);';
+  card.innerHTML =
+    '<div style="font-size:13px;letter-spacing:.35em;opacity:.7;text-transform:uppercase;">HAPPY NEW YEAR</div>' +
+    '<div style="font-size:64px;font-weight:800;line-height:1.15;margin:10px 0 4px;' +
+      'background:linear-gradient(120deg,#ffd86b,#ff8a65,#ff6b9d,#a78bfa);-webkit-background-clip:text;background-clip:text;color:transparent;' +
+      'filter:drop-shadow(0 4px 18px rgba(255,180,80,.35));">' + targetYear + '</div>' +
+    '<div style="font-size:16px;opacity:.92;letter-spacing:.06em;margin-bottom:18px;">愿新岁胜旧岁，万事皆可期 ✨</div>' +
+    '<div id="__nyCountdown" style="font-size:13px;opacity:.7;letter-spacing:.1em;margin-bottom:18px;"></div>' +
+    '<button type="button" id="__nyClose" style="padding:9px 26px;border:1px solid rgba(255,255,255,.35);border-radius:999px;' +
+      'background:rgba(255,255,255,.14);color:#fff;font-size:13px;letter-spacing:.08em;cursor:pointer;transition:background .2s;">收下祝福</button>';
+  ov.appendChild(card);
+  document.body.appendChild(ov);
+  requestAnimationFrame(function () { ov.style.opacity = '1'; card.style.transform = 'none'; });
+
+  /* 星空礼花粒子 */
+  var ctx = cv.getContext('2d'), W, H, parts = [], raf;
+  function resize() { W = cv.width = innerWidth; H = cv.height = innerHeight; }
+  resize(); window.addEventListener('resize', resize);
+  var colors = ['#ffd86b', '#ff8a65', '#ff6b9d', '#a78bfa', '#67e8f9', '#ffffff'];
+  function burst(x, y) {
+    for (var i = 0; i < 48; i++) {
+      var a = Math.random() * Math.PI * 2, sp = 1.2 + Math.random() * 4.2;
+      parts.push({ x: x, y: y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+        life: 1, decay: 0.008 + Math.random() * 0.012,
+        r: 1.4 + Math.random() * 2.4, c: colors[Math.floor(Math.random() * colors.length)] });
+    }
+  }
+  function tick() {
+    ctx.clearRect(0, 0, W, H);
+    for (var i = parts.length - 1; i >= 0; i--) {
+      var p = parts[i];
+      p.x += p.vx; p.y += p.vy; p.vy += 0.045; p.vx *= 0.992; p.life -= p.decay;
+      if (p.life <= 0) { parts.splice(i, 1); continue; }
+      ctx.globalAlpha = Math.max(0, p.life);
+      ctx.fillStyle = p.c;
+      ctx.beginPath(); ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2); ctx.fill();
+    }
+    ctx.globalAlpha = 1;
+    raf = requestAnimationFrame(tick);
+  }
+  tick();
+  var autoBurst = setInterval(function () {
+    burst(W * (0.15 + Math.random() * 0.7), H * (0.12 + Math.random() * 0.4));
+  }, 900);
+  burst(W * 0.5, H * 0.3);
+
+  /* 倒计时（跨年夜） */
+  var cdEl = document.getElementById('__nyCountdown');
+  var cdTimer = setInterval(function () {
+    var t = new Date(Date.now() + (typeof state !== 'undefined' && state.clockOffset ? state.clockOffset : 0));
+    if (t.getMonth() === 0 && t.getDate() === 1 && cdEl) {
+      cdEl.textContent = '🎆 ' + t.getFullYear() + ' 年 1 月 1 日 · 新年快乐';
+      clearInterval(cdTimer);
+      return;
+    }
+    var next = new Date(t.getFullYear() + 1, 0, 1, 0, 0, 0);
+    var s = Math.max(0, Math.floor((next - t) / 1000));
+    if (cdEl) cdEl.textContent = '距离 ' + targetYear + ' 年还有 ' +
+      String(Math.floor(s / 3600)).padStart(2, '0') + ':' +
+      String(Math.floor(s % 3600 / 60)).padStart(2, '0') + ':' +
+      String(s % 60).padStart(2, '0');
+  }, 1000);
+
+  function close() {
+    ov.style.opacity = '0';
+    setTimeout(function () {
+      clearInterval(autoBurst); clearInterval(cdTimer); cancelAnimationFrame(raf);
+      window.removeEventListener('resize', resize);
+      if (ov.parentNode) ov.parentNode.removeChild(ov);
+    }, 900);
+  }
+  document.getElementById('__nyClose').onclick = close;
+  setTimeout(close, 25000);
+})();
 
 </script>
 </body>
@@ -77153,42 +77424,69 @@ console.log('🚀 客户端已加载，等待登录');
 
 var CHANGELOG_DATA = [
   {
-    v: '0.45.0', d: '2026-12-24', t: '好友体系 · 全站共同聊天 · 地图与移动端 · 稳定性汇总',
+    v: '0.46.0', d: '2026-12-30', t: '功能完善与体验优化',
     s: {
       Added: [
+        '在线用户与好友界面分离，全部用户可查看名片，@提及名字可点击查看名片',
+        '群投票卡片、群文件与群相册支持删除，上传者名字可打开名片',
+        '全局搜索支持按范围筛选，网络详情新增丢包率',
+        '举报处理结果支持无违规、系统提示、警告、禁言、封禁及自定义时长',
+        '跨年彩蛋、小工具（计算器/播放器/录音机/时钟）、功能设置入口',
+        '浏览器聊天记录缓存（实验性，可一键清空），lite 支持表情包与图片预览',
+        '跳到底部按钮、导出聊天图片范围选择、消息加载状态提示',
+        '管理员专用 /adminstats 全服统计界面（用户/消息/群组/活跃度/存储详情）',
+        '修复定时消息列表不同步、刷新后丢失、好友/拉黑校验与登录重连弹窗',
+        '新增管理员专用 /adminstats 全服统计界面并持续升级详细维度',
+        '修复消息延迟、滚动偏移、空消息误提示与加载更多位置；优化只读范围与空间按需加载',
+        '修复全局搜索、群投票不加载、/adminstats 鉴权；空间头像名字打开名片',
+        '关键 API 统一改为登录令牌鉴权，优化 IP 查询与改名唯一性校验',
+        '/adminstats 增加折线图与详细维度，原管理员面板统计移除',
+        '修复投票自动刷新、全局搜索分类与名片、滚动偏移、重复服务端事件监听'
+      ],
+      Changed: [
+        '手机与电脑同时登录提示常驻联系人栏，全站聊天免打扰与禁言分离',
+        '相对时间按自然日显示，移除液态玻璃与磨砂玻璃设置',
+        '界面与交互现代化，清理历史遗留代码'
+      ],
+      Fixed: [
+        '修复消息偶尔无法加载、一直显示加载中与系统消息延迟/重复问题',
+        '修复可能无法发消息、封禁时长无法设置、全站聊天误显示禁言',
+        '修复 /jb 界面报错、移动端签到日历与关于面板排版',
+        '修复好友体系界面与逻辑、lite 历史消息类型丢失、小工具无法打开',
+        '安全加固：文件鉴权、表情包类型白名单、好友申请限频、计算器表达式校验'
+      ]
+    }
+  },
+  {
+    v: '0.45.0', d: '2026-12-26', t: 'UID 体系 · 好友体系 · API 鉴权 · 群聊与公告修复 · 测试管理员登录修复',
+    s: {
+      Added: [
+        
         '新增好友体系：需互为好友才能发私聊，支持好友申请/同意/拒绝/删除与自动同意开关（默认关）',
         'PC / 移动端 / lite 各自新增「全站用户」界面，可搜索用户、发起加好友、处理申请',
         '历史消息加载去防抖并新增 HTTPS 单会话兜底 /api/history/session，修复移动端与刚进聊天偶发空白',
-        '修复刷新后点击会话崩溃（ReferenceError: _requestHistoryWithRetry is not defined）：该函数被压缩器移除，改为 window 挂载确保运行时存在；同时修复重连遮罩残留导致整页不可点击',
-        '停服全量迁移 files 全部旧 UID，修复群聊丢失/成员空账号与钱包；修复 lite 重复私聊、PC/gw 默认折叠顶栏、群公告置顶/删除按钮、管理员统计消息总数改为磁盘真实条数',
-        '修复 UID 迁移后群聊/私聊列表异常（群成员与 owner 旧 UID 残留、重复成员）；合并重复好友入口；lite 顶栏新增消息未读红点；API 改登录验证防直连并新增 /api/user/list、/api/groups；命令行帮助大焕新并新增 api/apitest',
-        '深度优化：名片数据改走按需 /api/profile（只读放行、socket 失败回退）、lite 进一步精简、四语言词条补全、命令行 help 100 项全覆盖核对并补齐 kfopen',
-        '注册 UID 改为 0000000001 起累积并排队防重、旧用户按注册时间一次性迁移；全面更新命令行 help/friends/uidnext/uidmap；修复自己显示为好友、只读模式误拦正常请求与好友写操作；新增独立好友界面与红点、/api/profile 按需名片、lite CSS 精简、4 语言适配',
-        '修复隧道 transport error 后重连遮罩残留导致整页 pointer-events:none、刷新后点不开会话/标题不变：connect 与 login-success 无条件解除遮罩，并移除全局 pointer-events 锁',
-        '修复刷新后首点会话空白/标题未变、移动端再次点击误报「已退出当前会话」：撤销提前标记 currentTarget 的回归，保护 selectContact 辅助调用，改为立即渲染消息',
-        '刷新后首点会话兜底：点击时数据未就绪主动补拉 get-user-list/get-groups 并延迟重试；延迟复查避免 user-list/group-list 误清当前会话；新增 get-user-list 事件',
-        '修复刷新后首次点击私聊/群聊仍停在「请选择...」：selectContact 立即标记当前会话；修复全站群默认免打扰被重复字段覆盖；限制会话切换时的内存清理扫描量以提升性能',
-        '好友体系切换与刷新稳定：监听移入 setupSocketEvents、未加载前不过滤私聊、关闭时完全旁路好友界面与操作；历史加载二次 HTTPS 兜底；静默偶发空批提示',
-        '好友体系切换稳定性：广播覆盖全部在线连接、快照时间戳防旧覆盖、关闭时隐藏并禁用加好友/删除/备注',
-        '好友体系开关（friends on|off，仅命令行，关闭保留数据并实时广播）、非好友不在私聊列表显示、已申请好友可见、一次性旧版兼容迁移（含头像用户与白名单）、名片加为好友/删除好友、移动端更多折叠入口',
+        '修复刷新后点击会话崩溃',
+        '深度优化：名片数据改走按需 /api/profile，lite 进一步精简、四语言词条补全、命令行 help 100 项全覆盖核对并补齐',
+        '修复测试管理员有时无法登录',
+        '注册 UID 改为 0000000001 起累积并排队防重，全面更新命令行。修复自己显示为好友、只读模式误拦正常请求与好友写操作；新增独立好友界面与红点、/api/profile 按需名片、lite CSS 精简、4 语言适配',
+        '刷新后首点会话兜底',
+        '好友体系切换与刷新稳定',
+        '添加了命令行好友体系开关',
         '「🌐 全站共同聊天」群：全员自动进入、不可退出/解散/踢人/改公告与权限、默认免打扰',
         '进群/退群/移出群系统消息；/jb 举报管理新增批准处罚（警告/禁言/封禁）与安全中心风格卡片通知',
-        '好友体系开关（friends on|off，仅命令行，关闭保留数据）、非好友不在私聊列表显示、三端「想加你为好友」列表与红点、删除好友/备注',
-        '旧版本兼容：双方已有私聊记录的自动视为好友；系统用户不受好友限制',
         '移动端侧栏顶部新增「📨 邀你进群」入口与待处理角标，PC/移动端邀请功能同步',
         '移动端「发现」页新增人格测评 / AI 助手 / 公告中心 / 轻量版入口',
         'PC 端官网导航分类也可点击折叠/展开（默认展开）',
-        '地图选点改为可点击瓦片地图：点击任意位置即得坐标并自动填入，一键发送（GCJ-02→BD-09 转换适配百度地图）',
-        '地图选点新增「📍 一键发送我的当前位置」大按钮，无需输入坐标',
+        '地图选点改为可点击瓦片地图',
         'lite 发送失败新增「重试」按钮，强化消息/文件发送状态显示',
         '界面缓存写入配额不足时自动裁剪，提升稳定性',
         '/gy 官网导航新增移动端折叠菜单',
         '/gw 官网导航改为按「介绍 / 工具 / 社区」分类折叠，移动端可逐级展开',
         '主界面/lite 实验性本地记录缓存：开关 + 清除按钮，版本更新自动清空',
-        '新增实验性「本地记录缓存」：主界面/lite 可开启，聊天记录缓存在本机，下次打开优先显示缓存减少传输；版本更新自动清空',
+        '新增实验性「本地记录缓存」功能',
         '主界面设置新增缓存开关与清除按钮，lite 登录页新增缓存开关',
         '/download、/gy 页面加入 GitHub 开源地址',
-        '地图选点新增地址搜索：输入地点名即可一键发送位置（服务端地理编码代理），无需手动填坐标',
+        '地图选点新增地址搜索',
         '地图选点支持「使用并发送」，关闭弹层/点遮罩均可关闭',
         '位置发送改用百度地图，并支持在地图上选点',
         '只读模式新增自动调度总开关（readonly auto on|off）',
@@ -77202,30 +77500,25 @@ var CHANGELOG_DATA = [
         'SQLite 每 6 小时增量 VACUUM + WAL 截断，回收碎片'
       ],
       Fixed: [
-        '修复移动端侧栏顶部「邀你进群」按钮与新建群聊按钮重叠错位，改为 flex 依次排列',
-        '修复启动致命错误 ReferenceError: parts is not defined（/gy 汉堡菜单 JS 误插到顶层）',
+        '修复移动端侧栏顶部「邀你进群」按钮与新建群聊按钮重叠错位',
+        '修复启动致命错误',
         'PC 公告改由群侧栏显示，移动端用顶栏公告，避免两端串扰',
-        '修复发图片后立即显示「文件已被清理」：合并回显消息时不再误清本地 fileData',
-        '修复历史图片无法放大：点击预览支持 /api/file/<id> 直链，不再只认 data: 前缀',
-        '修复 PC 端始终显示移动端版公告：PC 使用独立公告样式',
-        '修复群公告弹窗在旧浏览器因 Array.find 不支持而打不开',
+        '修复发图片后立即显示「文件已被清理」',
+        '修复历史图片无法放大',
+        '修复 PC 端始终显示移动端版公告',
+        '修复群公告弹窗在旧浏览器打不开',
         '系统用户 uid 改为 sys_team / sys_pay，并自动迁移历史数据（兼容旧 uid）',
-        '修复 /gw 顶栏重复的「轻量版」导航项',
-        '修复群权限不保存（perms 全链路补齐）',
-        '修复群权限不保存：perms 字段全链路补齐（保存/加载/广播/客户端）',
+        '修复群权限不保存',
         '修复官网 /gw 顶栏重复的「轻量版」导航项',
-        '修复群权限设置重启后丢失：saveGroups 未保存 perms、加载/广播未含 perms，现全链路补齐',
+        '修复群权限设置重启后丢失',
         '修复 emitToUser 裁剪群列表时丢失公告与权限字段',
         '修复 PC 端群公告被 CSS 强制 display:none 导致不显示的问题',
-        '修复旧浏览器 Array.find 导致的公告渲染中断',
         '修复地图选点弹层无法关闭：事件监听独立于主弹层状态',
         '地图选点改为「使用并发送」，输入坐标与地点名后直接发送位置',
-        '修复旧浏览器不支持 Array.find 导致群公告不显示',
-        '整体聊天记录导出/导入不再需要管理员：普通用户可导出自己参与的私聊与群聊',
-        '修复移动端设置旧浏览器无法滑动、二级页关闭、一/二级返回按钮',
-        '确认群公告保存与显示正常',
-        '修复部分设备首次登录提示「密码错误」：兼容大写十六进制 SHA-256 输入，统一大小写校验',
-        '修复密保答案永远错误：原实现用随机盐的 hashSecret 直接比较（永远不等），改用统一校验入口 verifySecretAny',
+        '整体聊天记录导出/导入可导出自己参与的私聊与群聊',
+        '修复移动端设置旧浏览器无法滑动',
+        '修复部分设备首次登录提示「密码错误」',
+        '修复密保答案永远错误',
         '清理已删除功能残留的历史注释'
       ]
     }
@@ -77234,11 +77527,11 @@ var CHANGELOG_DATA = [
     v: '0.44.0', d: '2026-12-17', t: '公告界面升级 · 移动端设置修复 · 发布清理',
     s: {
       Added: [
-        '/notice 公告中心界面升级：状态徽章、实时预览、字数统计、历史折叠、刷新按钮、移动端适配'
+        '/notice 公告中心界面升级'
       ],
       Fixed: [
-        '修复移动端设置：面板占满视口、头部固定、内容区绝对定位滚动（兼容旧设备），二级页点 ✕ 直接关闭',
-        '移除 server.js 注释中残留的硬编码域名，域名统一由 files/domain.txt 配置'
+        '修复移动端设置',
+        '移除 server.js 注释中残留的硬编码域名'
       ]
     }
   },
@@ -77246,7 +77539,7 @@ var CHANGELOG_DATA = [
     v: '0.43.0', d: '2026-12-16', t: '公告中心 · 移动端设置修复 · 路由界面',
     s: {
       Added: [
-        '新增 /notice 公告中心：公开查看，管理员可发布/关闭公告并保留历史',
+        '新增 /notice 公告中心',
         '主界面与 /lite 启动时弹出公告，可选「继续查看」或「本次不再显示」（按公告版本记忆）',
         '/all 路由改为可点击链接界面，标题即路径；新增路由自动显示，?json=1 保留 JSON 输出'
       ],
@@ -77260,7 +77553,7 @@ var CHANGELOG_DATA = [
     v: '0.42.1', d: '2026-12-15', t: 'MBTI 升级修复',
     s: {
       Fixed: [
-        '修复升级后的 MBTI 页面异常：新版 HTML 的 JS 字符串内也含 </body>（打印模板），账户桥接此前被误注入到脚本字符串中导致页面脚本语法错误；现改为注入到真正的页面结束标签前，保留「保存结果到账号」功能'
+        '修复升级后的 MBTI 页面异常'
       ]
     }
   },
@@ -77281,7 +77574,7 @@ var CHANGELOG_DATA = [
     v: '0.41.1', d: '2026-12-15', t: '语音发送修复',
     s: {
       Fixed: [
-        '修复主界面与 /lite 发语音提示「发送失败：invalid-payload」：MediaRecorder 的 mime 带 ;codecs=opus 参数被误判非法，现统一剥离参数后校验与存储',
+        '修复主界面与 /lite 发语音提示发送失败',
         '修复群语音消息被误判为非法载荷导致发送失败'
       ]
     }
@@ -77293,8 +77586,8 @@ var CHANGELOG_DATA = [
         '全站品牌名改为「局域网·聊天」（含网页版、/lite、/ai、/mbti 标题与界面）'
       ],
       Changed: [
-        'lite 语音改为 HTTP 上传（/api/voice-upload）拿 fileId 后再发轻量消息，socket 不再传 base64 大包',
-        'lite 语音发送状态增加本地兜底：弱网下 1.2 秒自动置为已发送，不再卡在「发送中…」'
+        'lite 语音改为 HTTP 上传',
+        'lite 语音发送状态增加本地兜底'
       ],
       Fixed: [
         '修复 lite 发语音一直卡在「发送中」：传输链路分离 + 状态兜底'
@@ -78309,8 +78602,93 @@ function precompressHtml(htmlStr) {
     (100 - gzLen / buf.length * 100).toFixed(1) + '% ↓)');
 }
 
+/* ★ 只下发当前语言的语言包：按请求语言裁剪 HTML 中的 I18N，减小首屏传输量 */
+var _I18N_LANG_CACHE = {};   /* lang -> {raw, br, gz} */
+function _detectPageLang(req) {
+  try {
+    var ck = String((req.headers && req.headers.cookie) || '');
+    var m = /(?:^|;\s*)gwLang=([^;]+)/.exec(ck);
+    if (m) {
+      var v = decodeURIComponent(m[1]);
+      if (['zh','zh-TW','en','zh-wenyan'].indexOf(v) >= 0) return v;
+    }
+  } catch (e) {}
+  try {
+    var al = String((req.headers && req.headers['accept-language']) || '').toLowerCase();
+    if (al.indexOf('zh-tw') >= 0 || al.indexOf('zh-hant') >= 0) return 'zh-TW';
+    if (al.indexOf('en') >= 0) return 'en';
+    if (al.indexOf('zh') >= 0) return 'zh';
+  } catch (e2) {}
+  return 'zh';
+}
+/* 从 HTML 中裁剪 I18N，只保留 keep 指定的语言块 */
+function _stripI18NLangs(html, keep) {
+  var s = String(html || '');
+  var key = 'var I18N=';
+  var ki = s.indexOf(key);
+  if (ki < 0) return null;
+  var bs = s.indexOf('{', ki);
+  if (bs < 0) return null;
+  var d = 0, i = bs, end = -1;
+  for (; i < s.length; i++) {
+    var ch = s[i];
+    if (ch === '"') { i++; while (i < s.length && s[i] !== '"') { if (s[i] === '\\') i++; i++; } continue; }
+    if (ch === '{') d++;
+    else if (ch === '}') { d--; if (d === 0) { end = i; break; } }
+  }
+  if (end < 0) return null;
+  var inner = s.slice(bs + 1, end);
+  var blocks = [];
+  var re = /(?:^|,)(?:"([^"]+)"|([A-Za-z_$][\w$]*))\s*:\s*\{/g;
+  var m;
+  while ((m = re.exec(inner)) !== null) {
+    var name = m[1] || m[2];
+    var bStart = m.index + m[0].length - 1;
+    var dd = 0, j = bStart;
+    for (; j < inner.length; j++) {
+      var c2 = inner[j];
+      if (c2 === '"') { j++; while (j < inner.length && inner[j] !== '"') { if (inner[j] === '\\') j++; j++; } continue; }
+      if (c2 === '{') dd++;
+      else if (c2 === '}') { dd--; if (dd === 0) break; }
+    }
+    blocks.push({ name: name, start: m.index, end: j + 1 });
+    re.lastIndex = j;
+  }
+  var out = [];
+  for (var bi = 0; bi < blocks.length; bi++) {
+    if (keep.indexOf(blocks[bi].name) >= 0) {
+      var _blk = inner.slice(blocks[bi].start, blocks[bi].end);
+      /* ★ 去掉块首尾多余逗号，避免裁剪后出现 ",," 语法错误 */
+      _blk = _blk.replace(/^,+/, '').replace(/,+$/, '');
+      out.push(_blk);
+    }
+  }
+  if (!out.length) return null;
+  return s.slice(0, bs + 1) + out.join(',') + s.slice(end);
+}
+/* 依据语言缓存裁剪后的压缩版本 */
+function _getLangVariant(req, res, raw) {
+  var lang = _detectPageLang(req);
+  var keep = (lang === 'en') ? ['en', 'zh']
+            : (lang === 'zh-TW' ? ['zh-TW', 'zh']
+            : (lang === 'zh-wenyan' ? ['zh-wenyan', 'zh']
+            : ['zh', 'zh-wenyan']));
+  var cached = _I18N_LANG_CACHE[lang];
+  if (!cached) {
+    var stripped = _stripI18NLangs(raw, keep);
+    if (!stripped) return null;
+    cached = {
+      raw: stripped,
+      br: zlib.brotliCompressSync(Buffer.from(stripped, 'utf8'), { params: { [zlib.constants.BROTLI_PARAM_QUALITY]: 5 } }),
+      gz: zlib.gzipSync(Buffer.from(stripped, 'utf8'), { level: 6 })
+    };
+    _I18N_LANG_CACHE[lang] = cached;
+  }
+  return cached;
+}
+
 function sendDeviceHtml(req, res, ver, device) {
-  res.setHeader('Vary', 'Accept-Encoding, User-Agent');
+  res.setHeader('Vary', 'Accept-Encoding, User-Agent, Accept-Language');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('ETag', ver.etag);
   res.setHeader('X-Device', device);
@@ -78327,17 +78705,24 @@ function sendDeviceHtml(req, res, ver, device) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
 
   var ae = String(req.headers['accept-encoding'] || '');
-  if (ver.br && /\bbr\b/.test(ae)) {
+  /* ★ 只下发当前语言的语言包 */
+  var _v = ver;
+  var _lang = _detectPageLang(req);
+  try {
+    var _var = _getLangVariant(req, res, ver.raw);
+    if (_var) _v = { raw: _var.raw, br: _var.br, gz: _var.gz, etag: ver.etag };
+  } catch (eL) {}
+  if (_v.br && /\bbr\b/.test(ae)) {
     res.setHeader('Content-Encoding', 'br');
-    res.setHeader('Content-Length', ver.br.length);
-    res.end(ver.br);
-  } else if (ver.gz && /\bgzip\b/.test(ae)) {
+    res.setHeader('Content-Length', _v.br.length);
+    res.end(_v.br);
+  } else if (_v.gz && /\bgzip\b/.test(ae)) {
     res.setHeader('Content-Encoding', 'gzip');
-    res.setHeader('Content-Length', ver.gz.length);
-    res.end(ver.gz);
+    res.setHeader('Content-Length', _v.gz.length);
+    res.end(_v.gz);
   } else {
-    res.setHeader('Content-Length', Buffer.byteLength(ver.raw, 'utf8'));
-    res.end(ver.raw);
+    res.setHeader('Content-Length', Buffer.byteLength(_v.raw, 'utf8'));
+    res.end(_v.raw);
   }
 }
 
@@ -78471,7 +78856,8 @@ app.use(function (req, res, next) {
 });
 
 /* ===== /lite 轻量版：手表/小屏设备的极简聊天页（gzip内嵌，仅约3KB） ===== */
-var LITE_HTML_GZ_B64 = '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';
+var LITE_HTML_GZ_B64 = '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';
+
 /* ===== /notice：公告中心（gzip 内嵌，公开查看，管理员设置） ===== */
 var NOTICE_HTML_GZ_B64 = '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';
 app.get('/notice', function (req, res) {
@@ -79795,7 +80181,7 @@ app.get('/gw', function (req, res) {
     '  <p class="footer-tag" style="font-size:11.5px;opacity:.55;margin-top:6px;">' +
     '    本软件由个人开发者制作，仅供局域网技术学习与内部演示，与腾讯公司无关。' +
     '    使用即表示同意 <a href="/privacy" style="text-decoration:underline;">隐私与服务政策</a>。' +
-    '    项目基于众多开源软件构建，<a href="/yingyong" style="text-decoration:underline;">查看完整开源软件清单与许可证 →</a>' +
+    '    项目基于众多开源软件构建，<a href="/yinyong" style="text-decoration:underline;">查看完整开源软件清单与许可证 →</a>' +
     '  </p>',
     '  <p class="footer-tag" style="font-size:11px;opacity:.5;margin-top:4px;">' +
     '    🔐 局域网直连使用自签名证书（首次点“继续访问”即可）；' +
@@ -80085,7 +80471,7 @@ app.get('/log', function (req, res) {
     '  -webkit-font-smoothing:antialiased}',
     'a{color:inherit;text-decoration:none}',
     '',
-    '/* ============ 顶栏 ============ */',
+    '/*  顶栏  */',
     '.nav{position:sticky;position:-webkit-sticky;top:0;z-index:100;',
     '  background:rgba(13,17,23,.92);',
     '  -webkit-backdrop-filter:saturate(1.8) blur(14px);',
@@ -80123,7 +80509,7 @@ app.get('/log', function (req, res) {
     '  font-size:13.5px;font-weight:600;transition:filter .15s}',
     '.nav-cta:hover{filter:brightness(1.1)}',
 
-    '/* 顶栏登录状态（深色主题） */',
+    '/* 顶栏登录状态 */',
     '.nav-user{',
     '  font-size:13px;color:#8b949e;max-width:120px;',
     '  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;',
@@ -80144,7 +80530,7 @@ app.get('/log', function (req, res) {
     '}',
     '.nav-btn-logout:hover{border-color:#f85149;color:#f85149}',
 
-    '/* 版本日志页自定义滚动条（深色主题） */',
+    '/* 版本日志页自定义滚动条 */',
     '::-webkit-scrollbar{width:10px;height:10px;}',
     '::-webkit-scrollbar-track{background:transparent;}',
     '::-webkit-scrollbar-thumb{',
@@ -80174,7 +80560,7 @@ app.get('/log', function (req, res) {
     '  .nav-user{max-width:80px}',
     '}',
     '',
-    '/* ============ 主体布局 ============ */',
+    '/*  主体布局  */',
     '.wrap{max-width:1400px;width:100%;margin:0 auto;padding:40px 32px 60px;',
     '  display:grid;grid-template-columns:260px 1fr;gap:48px;align-items:start;',
     '  min-height:calc(100vh - 62px - 96px);}',
@@ -80183,7 +80569,7 @@ app.get('/log', function (req, res) {
     '  .sidebar{position:static!important;max-height:none!important}',
     '}',
     '',
-    '/* ============ 左侧版本列表 ============ */',
+    '/*  左侧版本列表  */',
     '.sidebar{position:sticky;top:88px;max-height:calc(100vh - 120px);',
     '  display:flex;flex-direction:column;gap:14px}',
     '.sidebar-head{display:flex;align-items:center;gap:10px;padding:0 4px 12px;',
@@ -80205,7 +80591,7 @@ app.get('/log', function (req, res) {
     '.ver-item .vi-d{font-size:11.5px;opacity:.7;font-variant-numeric:tabular-nums}',
     '.ver-item.active .vi-d{opacity:.9}',
     '',
-    '/* ============ 右侧内容 ============ */',
+    '/*  右侧内容  */',
     '.content{min-width:0}',
     '.ver-head{padding:0 0 28px;border-bottom:1px solid #21262d;margin-bottom:32px}',
     '.ver-head h1{font-size:32px;font-weight:800;color:#e6edf3;letter-spacing:-.5px;',
@@ -80274,8 +80660,8 @@ app.get('/log', function (req, res) {
     '.back-to-top.show{opacity:1;pointer-events:auto;transform:none}',
     '.back-to-top:hover{filter:brightness(1.1)}',
 
-    '/* 移动端版本列表横向滚动（避免占据整屏高度） */',
-    '/* ============ 移动端版本下拉框 ============ */',
+    '/* 移动端版本列表横向滚动 */',
+    '/*  移动端版本下拉框  */',
     '.mobile-ver-select {',
     '  display: none;',
     '  width: 100%;',
@@ -80295,7 +80681,7 @@ app.get('/log', function (req, res) {
     '  background-position: right 12px center;',
     '  background-size: 12px;',
     '}',
-    '/* ============ 移动端版本下拉框 ============ */',
+    '/*  移动端版本下拉框  */',
     '.mobile-ver-select {',
     '  display: none;',
     '  width: calc(100% - 24px);',
@@ -80320,7 +80706,7 @@ app.get('/log', function (req, res) {
     '  .mobile-ver-select { display: block; }',
     '  .ver-list { display: none !important; }',
     '}',
-    '/* ============ 页脚 ============ */',
+    '/*  页脚  */',
     '.footer{background:#010409;border-top:1px solid #21262d;',
     '  padding:22px 32px;text-align:center;font-size:12.5px;color:#8b949e}',
     '.footer a{color:#58a6ff}',
@@ -80330,9 +80716,7 @@ app.get('/log', function (req, res) {
     '  .wrap{padding:20px 14px 32px}',
     '}',
     '',
-    '/* ============================================================',
-    '   版本日志页面动效增强',
-    '   ============================================================ */',
+    '/*  版本日志页面动效增强 */',
     '/* 版本项滑入 */',
     '@keyframes logItemIn {',
     '  from { opacity: 0; transform: translateX(-10px); }',
@@ -80392,7 +80776,7 @@ app.get('/log', function (req, res) {
     '  .ver-item:hover { transform: none !important; }',
     '  .ver-btn, .ver-btn:hover { transition: none !important; transform: none !important; }',
     '}',
-    '/* ---- 统一交互与滚动条 ---- */',
+    '/* 统一交互与滚动条 */',
     'a,button{-webkit-tap-highlight-color:transparent}',
     'button:active,a.btn:active{transform:scale(.97)}',
     '::-webkit-scrollbar{width:10px;height:10px}',
@@ -80477,7 +80861,7 @@ app.get('/log', function (req, res) {
     '</footer>',
     '',
     '<script>',
-    '/* ★ 界面保护：关键元素白名单 */',
+    '/* 界面保护：关键元素白名单 */',
     'window.__UI_GUARD_IDS = ["langBtn","langMenu","verList","content","backToTop"];',
     '(function(){',
     '  try {',
@@ -80497,7 +80881,7 @@ app.get('/log', function (req, res) {
     '    return v;',
     '  }',
     '',
-    '  /* 多语言文本解析：字符串直接用；对象按当前语言取，缺项回退 zh 再回退 en */',
+    '  /* 多语言文本解析 */',
     '  function lt(v){',
     '    if (v == null) return "";',
     '    if (typeof v === "string") return v;',
@@ -81759,9 +82143,7 @@ app.get('/download', function (req, res) {
     '}',
     '*{scrollbar-width:thin;scrollbar-color:rgba(7,193,96,.6) transparent;}',
     '',
-    '/* ============================================================',
-    '   下载中心动效增强',
-    '   ============================================================ */',
+    '/* 下载中心动效增强 */',
     '@keyframes dlRowIn {',
     '  from { opacity: 0; transform: translateY(10px); }',
     '  to   { opacity: 1; transform: none; }',
@@ -81809,7 +82191,7 @@ app.get('/download', function (req, res) {
     '  }',
     '  .dl-btn, .dl-btn:hover { transition: none !important; transform: none !important; }',
     '}',
-    '/* ---- 统一交互与滚动条 ---- */',
+    '/*  统一交互与滚动条  */',
     'a,button{-webkit-tap-highlight-color:transparent}',
     'button:active,a.btn:active{transform:scale(.97)}',
     '::-webkit-scrollbar{width:10px;height:10px}',
@@ -82047,14 +82429,7 @@ function _handleDlRequest(req, res) {
 
 app.get('/dl/:fileName', _handleDlRequest);
 
-/* =========================================================================
-   HTTP 下载专用端口（给 PCL / IDM / 迅雷 等 .NET / OpenSSL 下载器使用）
-   —— 自签名证书无法通过 .NET 的 SSL 验证，必须走 HTTP
-   —— 默认 = 主端口 + 1；可用环境变量 HTTP_DL_PORT 覆盖
-   —— 注意：本段代码位于文件前部，此时主端口常量 PORT 尚未定义，
-      直接引用 PORT 会得到 undefined → NaN → listen 抛 ERR_SOCKET_BAD_PORT。
-      所以这里必须自行解析主端口，并做防御性回退。
-   ========================================================================= */
+/* HTTP 下载专用端口 */
 var HTTP_DL_PORT = 0;
 var httpDlServer = null;
 
@@ -82199,7 +82574,7 @@ app.post('/download/login', function (req, res) {
       redirectErr('nopwd');
       return;
     }
-    /* ★ 安全修复：改为带盐校验，并兼容已 SHA-256 的输入 */
+    /* 安全修复：改为带盐校验，并兼容已 SHA-256 的输入 */
     var _vr = verifySecretAny(pwd, userRec.passwordHash);
     if (!_vr.ok) {
       redirectErr('bad');
@@ -82698,19 +83073,19 @@ function kfRenderPage(sess, isAdmin, sessToken, submitOkId) {
     parts.push('      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#666;">');
     parts.push('        分类');
     parts.push('        <select id="fbCategory" name="category" class="cat-select">');
-    parts.push('          <option value="bug">🐞 缺陷</option>');
-    parts.push('          <option value="feature">💡 特性</option>');
-    parts.push('          <option value="suggestion">✏️ 建议</option>');
+    '      \'<option value="bug">🐞 缺陷</option>\'+',
+    '      \'<option value="feature">💡 特性</option>\'+',
+    '      \'<option value="suggestion">✏️ 建议</option>\'+',
     parts.push('          <option value="question" selected>❓ 提问</option>');
     parts.push('        </select>');
     parts.push('      </label>');
     parts.push('      <label style="display:flex;align-items:center;gap:6px;font-size:13px;color:#666;">');
     parts.push('        优先级');
     parts.push('        <select id="fbPriority" name="priority" class="pri-select">');
-    parts.push('          <option value="low">低</option>');
+    '      \'<option value="low">低</option>\'+',
     parts.push('          <option value="normal" selected>普通</option>');
-    parts.push('          <option value="high">高</option>');
-    parts.push('          <option value="urgent">紧急</option>');
+    '      \'<option value="high">高</option>\'+',
+    '      \'<option value="urgent">紧急</option>\'+',
     parts.push('        </select>');
     parts.push('      </label>');
     parts.push('    </div>');
@@ -82914,10 +83289,7 @@ function kfRenderPage(sess, isAdmin, sessToken, submitOkId) {
     '  function catInfo(c){ return CATEGORY[c] || { zh: "📝 其它" }; }',
     '  function priInfo(p){ return PRIORITY[p] || { zh: "普通", color: "#1976d2" }; }',
     '',
-    '  /* ============================================================',
-    '     渲染单张反馈卡',
-    '     ============================================================ */',
-    '  /* ★ 修复：下面这段原为裸 JS（服务端废函数），已恢复为客户端字符串数组项 */',
+    '  /* 渲染单张反馈卡 */',
     '  function renderCard(f){',
     '    var st = normalizeStatus(f.status);',
     '    var cat = normalizeCategory(f.category);',
@@ -83096,9 +83468,7 @@ function kfRenderPage(sess, isAdmin, sessToken, submitOkId) {
     '      });',
     '  }',
     '',
-    '  /* ============================================================',
-    '     加载列表（应用当前所有筛选条件）',
-    '     ============================================================ */',
+    '  /* 加载列表（应用当前所有筛选条件） */',
     '  function load(){',
     '    var qs = "/kf/api/list?status=" + encodeURIComponent(curStatus) +',
     '      "&category=" + encodeURIComponent(curCat) +',
@@ -83131,9 +83501,7 @@ function kfRenderPage(sess, isAdmin, sessToken, submitOkId) {
     '      .catch(function(){ toast("加载失败", true); });',
     '  }',
     '',
-    '  /* ============================================================',
-    '     提交表单',
-    '     ============================================================ */',
+    '  /* 提交表单 */',
     '  var contentEl = $("fbContent");',
     '  var contactEl = $("fbContact");',
     '  var countEl = $("fbCount");',
@@ -83193,9 +83561,7 @@ function kfRenderPage(sess, isAdmin, sessToken, submitOkId) {
     '    });',
     '  }',
     '',
-    '  /* ============================================================',
-    '     筛选 / 排序 / 搜索 事件',
-    '     ============================================================ */',
+    '  /* 筛选 / 排序 / 搜索 事件 */',
     '  var chips = document.querySelectorAll(\'.chip\');',
     '  function syncFilterChips(){',
     '    for (var i = 0; i < chips.length; i++){',
@@ -83937,7 +84303,7 @@ function kfRenderPageV2(sess, isAdmin, sessToken, submitOkId, lang) {
             (stKeys[_sk] === st ? ' selected' : '') + ' data-kf="st_' + stKeys[_sk] + '">' +
             esc(STATUS[stKeys[_sk]].zh) + '</option>';
         }
-        html += '</select>';
+    '    \'</select>\'+',
 
         html += '<label data-kf="adm_priority">优先级</label>';
         html += '<select class="bt-adm-pri" data-id="' + esc(f.id) + '">';
@@ -83948,7 +84314,7 @@ function kfRenderPageV2(sess, isAdmin, sessToken, submitOkId, lang) {
             (prKeys[_pk] === (f.priority || 'normal') ? ' selected' : '') + ' data-kf="pri_' + prKeys[_pk] + '">' +
             esc(prNames[prKeys[_pk]]) + '</option>';
         }
-        html += '</select>';
+    '    \'</select>\'+',
         html += '<button type="button" class="bt-adm-btn" data-adm-save="' +
           esc(f.id) + '" data-kf="adm_save">保存</button></div>';
 
@@ -85258,16 +85624,29 @@ app.get('/kf/api/export', function (req, res) {
   res.end(json);
 });
 
+/* ★ /jb 鉴权：支持 gw_session cookie 或 X-User-Id + X-Auth-Token（与 API 一致） */
+function jbAuth(req) {
+  try {
+    var a = apiAuth(req);
+    if (a && a.id) return a;
+  } catch (e) {}
+  var sess = gwGetSession(req);
+  if (sess) {
+    var u = persistentUsers[sess.userName] || {};
+    return { id: String(u.id || sess.userId || ''), name: sess.userName, isAdmin: !!u.isAdmin };
+  }
+  return null;
+}
 app.get('/jb', function (req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
 
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) {
     res.redirect(302, '/login?returnTo=' + encodeURIComponent('/jb'));
     return;
   }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) {
     res.end('<!DOCTYPE html><html lang="zh-CN"><head><meta charset="UTF-8"><title>无权限</title><style>body{font-family:-apple-system,sans-serif;background:#f6fef9;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0}.c{background:#fff;padding:48px 40px;border-radius:20px;text-align:center;box-shadow:0 20px 60px rgba(198,40,40,.15)}h2{color:#c62828;margin-bottom:16px}p{color:#666;margin-bottom:24px}a{color:#07c160;text-decoration:none;font-weight:600}</style></head><body><div class="c"><div style="font-size:64px;">🚫</div><h2>无权限访问</h2><p>举报管理仅限管理员访问。</p><a href="/gw">返回官网</a></div></body></html>');
     return;
@@ -85279,7 +85658,7 @@ app.get('/jb', function (req, res) {
     if (reportsList[_ji].status === 'pending') _pending++;
     else _handled++;
   }
-  var _safeName = String(sess.userName).replace(/[<>&"]/g, '');
+  var _safeName = String(sess.name || '').replace(/[<>&"]/g, '');
 
   res.end([
     '<!DOCTYPE html>',
@@ -85324,10 +85703,14 @@ app.get('/jb', function (req, res) {
     '.item-handled b{color:#555}',
     '.item-meta{font-size:12.5px;color:#888;margin-top:6px;display:flex;gap:12px;flex-wrap:wrap}',
     '.item-meta b{color:#555}',
+    '.item-status{display:inline-block;margin:0 0 6px;padding:2px 9px;border-radius:10px;font-size:11px;font-weight:700;background:rgba(198,40,40,.1);color:#c62828}',
+    '.item.handled .item-status{background:rgba(158,158,158,.14);color:#757575}',
     '.item-actions{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}',
     '.btn{padding:5px 12px;border:none;border-radius:14px;font-size:12.5px;font-weight:600;cursor:pointer;font-family:inherit;transition:filter .15s}',
     '.btn:hover{filter:brightness(.94)}',
     '.btn-ok{background:#07c160;color:#fff}',
+    '.btn-warn{background:#fff3e0;color:#e65100;border:1px solid #ffcc80}',
+    '.btn-warn:hover{background:#ffe0b2}',
     '.btn-del{background:#f5f5f5;color:#c62828}',
     '.btn-del:hover{background:rgba(198,40,40,.12)}',
     '.empty{text-align:center;padding:60px 20px;color:#999;font-size:14px}',
@@ -85366,6 +85749,15 @@ app.get('/jb', function (req, res) {
     '<button class="chip active" data-f="all" type="button">全部</button>',
     '<button class="chip" data-f="pending" type="button">待处理</button>',
     '<button class="chip" data-f="handled" type="button">已处理</button>',
+    '<select id="jbDuration" class="chip" title="禁言/封禁时长" style="padding:6px 10px;border-radius:16px;border:1px solid #e5e7eb;background:#fff;color:#666;font-size:13px;cursor:pointer;font-family:inherit;">',
+    '<option value="0">永久</option>',
+    '<option value="10">10分钟</option>',
+    '<option value="60">1小时</option>',
+    '<option value="1440">1天</option>',
+    '<option value="4320">3天</option>',
+    '<option value="10080">7天</option>',
+    '<option value="43200">30天</option>',
+    '</select>',
     '</div>',
     '<div class="list" id="jbList"></div>',
     '</div>',
@@ -85393,7 +85785,7 @@ app.get('/jb', function (req, res) {
     '    html+=\'<div class="item \'+cls+\'" data-id="\'+esc(r.id)+\'">\'+',
     '      \'<div class="item-id">\'+esc(r.id)+\'</div>\'+',
     '      \'<div class="item-body">\'+',
-    '        \'<div class="item-title">🚨 \'+esc(r.reason)+\'</div>\'+',
+    "        '<div class=\"item-title\">'+(r.targetType==='group'?\"👥\":(r.targetType==='user'?\"👤\":\"💬\"))+' 🚨 '+esc(r.reason)+'</div>'+",
     '        (r.detail',
     '          ? \'<div class="item-section"><div class="item-label">详细说明</div>\'+',
     '            \'<div class="item-value">\'+esc(r.detail)+\'</div></div>\'',
@@ -85403,7 +85795,7 @@ app.get('/jb', function (req, res) {
     '            \'<div class="item-quote-full">\'+esc(r.msgContent)+\'</div></div>\'',
     '          : \'\')+',
     '        (r.msgId ? \'<div class="item-msgid">消息 ID: \'+esc(r.msgId)+\'</div>\' : \'\')+',
-    '        \'<div class="item-meta">\'+',
+    '        \'<div class=item-meta><div class=item-status>\'+(r.status==="pending"?"待处理":(r.punishment==="ban"?"已封禁":(r.punishment==="mute"?"已禁言":(r.punishment==="warn"?"已警告":"已处理"))))+\'</div>\'+',
     '          \'<span>举报人：<b>\'+esc(r.reporterName)+\'</b></span>\'+',
     '          \'<span>被举报：<b>\'+esc(r.targetName)+\'</b></span>\'+',
     '          \'<span>类型：\'+(({user:"用户",group:"群组",message:"消息"})[r.targetType]||"消息")+\'</span>\'+',
@@ -85416,7 +85808,8 @@ app.get('/jb', function (req, res) {
     '      \'</div>\'+',
     '      \'<div class="item-actions">\'+',
     '        (r.status==="pending"?\'<button class="btn btn-ok" data-act="ok" data-id="\'+esc(r.id)+\'">标记已处理</button>\':\'\')+',
-    '        \'<button class="btn btn-warn" data-act="punish" data-punish="warn" data-id="\'+esc(r.id)+\'">⚠️ 警告</button>\'+',
+    '        \'<button class="btn btn-ghost" data-act="punish" data-punish="none" data-id="\'+esc(r.id)+\'">✅ 无违规</button>\'+',
+    '        \'<button class="btn btn-ghost" data-act="punish" data-punish="system" data-id="\'+esc(r.id)+\'">🔔 系统提示</button>\'+',
     '        \'<button class="btn btn-warn" data-act="punish" data-punish="mute" data-id="\'+esc(r.id)+\'">🔇 禁言</button>\'+',
     '        \'<button class="btn btn-del" data-act="punish" data-punish="ban" data-id="\'+esc(r.id)+\'">🚫 封禁</button>\'+',
     '        \'<button class="btn btn-del" data-act="del" data-id="\'+esc(r.id)+\'">删除</button>\'+',
@@ -85445,9 +85838,10 @@ app.get('/jb', function (req, res) {
     '    }).catch(function(){toast("网络错误",true);});',
     '  } else if(act==="punish"){',
     '    var action=btn.getAttribute("data-punish")||"warn";',
-    '    var label={warn:"警告提醒",mute:"禁言",ban:"封禁"}[action]||"警告";',
-    '    if(!confirm("批准处罚（"+label+"）？将向被处罚者与举报人下发通知。"))return;',
-    '    fetch("/jb/api/punish",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,action:action})}).then(function(r){return r.json();}).then(function(d){',
+    '    var label={warn:"警告提醒",mute:"禁言",ban:"封禁",none:"无违规",system:"系统提示"}[action]||"警告";',
+    '    var durEl=document.getElementById("jbDuration"); var duration=durEl?parseInt(durEl.value,10)||0:0;',
+    '    if(!confirm("执行处理（"+label+"）？将向被处罚者与举报人下发通知。"))return;',
+    '    fetch("/jb/api/punish",{method:"POST",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:JSON.stringify({id:id,action:action,duration:duration})}).then(function(r){return r.json();}).then(function(d){',
     '      if(d&&d.ok){toast("✅ 已批准处罚：" + label);render();}',
     '      else{toast((d&&d.error)||"处罚失败",true);}',
     '    }).catch(function(){toast("网络错误",true);});',
@@ -85466,17 +85860,17 @@ app.get('/jb', function (req, res) {
 });
 
 app.get('/jb/api/list', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok: false }); return; }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) { res.status(403).json({ ok: false }); return; }
   res.json({ ok: true, list: reportsList });
 });
 
 app.post('/jb/api/delete', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok: false }); return; }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) { res.status(403).json({ ok: false }); return; }
   gwReadBody(req, function (err, body) {
     if (err) { res.json({ ok: false, error: '参数错误' }); return; }
@@ -85489,15 +85883,15 @@ app.post('/jb/api/delete', function (req, res) {
     if (idx === -1) { res.json({ ok: false, error: '举报不存在' }); return; }
     reportsList.splice(idx, 1);
     saveReports();
-    console.log('🗑️ 举报已删除：' + id + ' by ' + sess.userName);
+    console.log('🗑️ 举报已删除：' + id + ' by ' + sess.name);
     res.json({ ok: true });
   });
 });
 
 app.post('/jb/api/status', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok: false }); return; }
-  var userRec = persistentUsers[sess.userName] || {};
+  var userRec = persistentUsers[sess.name] || {};
   if (!userRec.isAdmin) { res.status(403).json({ ok: false }); return; }
   gwReadBody(req, function (err, body) {
     if (err) { res.json({ ok: false, error: '参数错误' }); return; }
@@ -85511,7 +85905,7 @@ app.post('/jb/api/status', function (req, res) {
     if (!r) { res.json({ ok: false, error: '举报不存在' }); return; }
     r.status = (status === 'pending') ? 'pending' : 'handled';
     r.handledAt = Date.now();
-    r.handledBy = sess.userName;
+    r.handledBy = sess.name;
     saveReports();
     res.json({
       ok: true,
@@ -85527,30 +85921,62 @@ app.post('/jb/api/status', function (req, res) {
 
 /* ★ 举报管理：批准处罚（管理员），并向被处罚者与举报人下发安全中心风格通知 */
 app.post('/jb/api/punish', function (req, res) {
-  var sess = gwGetSession(req);
+  var sess = jbAuth(req);
   if (!sess) { res.status(401).json({ ok:false, error:'未登录' }); return; }
-  var admin = persistentUsers[sess.userName] || {};
+  var admin = persistentUsers[sess.name] || {};
   if (!admin.isAdmin) { res.status(403).json({ ok:false, error:'需要管理员权限' }); return; }
   gwReadBody(req, function (err, body) {
     if (err || !body) { res.json({ ok:false, error:'参数错误' }); return; }
     var id = String(body.id || ''), action = String(body.action || 'warn');
     var note = String(body.note || '').trim().slice(0, 200);
+    /* ★ 封禁/禁言时长（分钟，0=永久） */
+    var durationMin = Math.max(0, Math.min(43200, parseInt(body.duration, 10) || 0));
     var r = null;
     for (var i = 0; i < reportsList.length; i++) if (reportsList[i].id === id) { r = reportsList[i]; break; }
     if (!r) { res.json({ ok:false, error:'举报不存在' }); return; }
-    var targetUser = getUserById(r.targetId || '');
-    var targetName = r.targetName || (targetUser && targetUser.name) || '被举报用户';
+    /* ★ 修复：举报记录字段为 targetUserId（旧数据可能为 targetId），兼容读取 */
+    var _tgtId = String(r.targetUserId || r.targetId || '');
+    var targetUser = getUserById(_tgtId);
+    /* ★ 关键修复：getUserById 对离线用户返回拷贝对象，必须同时修改 persistentUsers 原始记录并落盘 */
+    var _persistRec = null;
+    for (var _pk in persistentUsers) {
+      if (!persistentUsers.hasOwnProperty(_pk)) continue;
+      if (persistentUsers[_pk] && String(persistentUsers[_pk].id) === _tgtId) { _persistRec = persistentUsers[_pk]; break; }
+    }
+    var targetName = r.targetName || (targetUser && targetUser.name) || (_persistRec && _persistRec.name) || '被举报用户';
+    var _durTxt = durationMin > 0 ? (durationMin >= 1440 ? (durationMin / 1440) + ' 天' : durationMin + ' 分钟') : '永久';
     var msg = '';
-    if (action === 'mute') {
-      msg = '你的账号因不文明用语被举报，已限制发言功能（禁言）。请规范使用账号，文明发言。';
-      if (targetUser) { targetUser.muted = true; persistUsers && saveUsers(); }
+    if (action === 'none') {
+      msg = '经审核，本次举报未发现违规行为，无需处理。感谢你的理解与配合。';
+    } else if (action === 'system') {
+      msg = '系统提示：你的账号因被举报已记录，请注意文明发言，遵守社区规范。';
+    } else if (action === 'mute') {
+      msg = '你的账号因不文明用语被举报，已限制发言功能（禁言' + (durationMin > 0 ? ' ' + _durTxt : '') + '）。请规范使用账号，文明发言。';
+      var _muteUntil = durationMin > 0 ? Date.now() + durationMin * 60000 : 0;
+      if (targetUser) { targetUser.muted = true; targetUser.muteUntil = _muteUntil; }
+      if (_persistRec) { _persistRec.muted = true; _persistRec.muteUntil = _muteUntil; }
+      saveUsers();
     } else if (action === 'ban') {
-      msg = '你的账号因违规被举报，已被封禁。请规范使用账号，文明发言。';
-      if (targetUser) { targetUser.banned = true; saveUsers(); }
+      msg = '你的账号因违规被举报，已被封禁（' + _durTxt + '）。请规范使用账号，文明发言。';
+      var _banUntil = durationMin > 0 ? Date.now() + durationMin * 60000 : 0;
+      if (targetUser) { targetUser.banned = true; targetUser.banUntil = _banUntil; }
+      if (_persistRec) { _persistRec.banned = true; _persistRec.banUntil = _banUntil; }
+      saveUsers();
+      /* ★ 立即断开被封禁者在线连接 */
+      try {
+        var _banSocks = [];
+        io.sockets.sockets.forEach(function (sk) {
+          if (sk && sk.data && sk.data.userId === _tgtId) _banSocks.push(sk);
+        });
+        for (var _bi = 0; _bi < _banSocks.length; _bi++) {
+          _banSocks[_bi].emit('force-logout', { reason: '账号已被封禁', until: _banUntil });
+          _banSocks[_bi].disconnect(true);
+        }
+      } catch (eBan) {}
     } else {
       msg = '你的账号因不文明用语已被他人举报。请规范使用账号，文明发言，切勿使用侮辱、谩骂、粗俗类用语。否则平台有权进行限制相应功能、禁用账号等处罚，感谢你的理解。';
     }
-    r.status = 'handled'; r.handledAt = Date.now(); r.handledBy = sess.userName;
+    r.status = 'handled'; r.handledAt = Date.now(); r.handledBy = sess.name || sess.userName;
     r.punishment = action; r.punishNote = note;
     saveReports();
     /* 给被处罚者发安全中心卡片消息 */
@@ -85558,13 +85984,27 @@ app.post('/jb/api/punish', function (req, res) {
       var card = {
         id: 'safe_' + Date.now().toString(36),
         type: 'safety',
-        safetyKind: action === 'warn' ? 'warn' : 'punish',
-        title: action === 'warn' ? '文明交友温馨提醒' : '违规处罚通知',
+        safetyKind: (action === 'none' || action === 'system') ? 'result' : (action === 'warn' ? 'warn' : 'punish'),
+        title: action === 'none' ? '举报审核结果' : (action === 'system' ? '系统提示' : (action === 'warn' ? '文明交友温馨提醒' : '违规处罚通知')),
         subtitle: '安全中心',
         body: msg,
         time: Date.now()
       };
+      card.body = String(card.body || '').slice(0, 1000);
+      card.title = String(card.title || '').slice(0, 100);
       emitToUser(targetUser.id, 'safety-notice', card);
+      addSafetyNotice(targetUser.id, card); /* ★ 持久化到安全中心 */
+      /* ★ 卡片消息写入「系统」私聊历史（刷新后仍可见） */
+      try {
+        var _ks = getHistoryKey('private', targetUser.id, 'SYSTEM');
+        saveMessage('private', _ks, {
+          msgId: card.id, from: 'SYSTEM', fromName: '安全中心', to: targetUser.id,
+          content: card.body, time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          type: 'safety', safetyKind: card.safetyKind, title: card.title,
+          subtitle: card.subtitle, body: card.body,
+          isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
+        });
+      } catch (e) {}
       /* 同时写一条文本系统消息到与举报人的私聊（若存在）以便留痕 */
       try {
         var _k = getHistoryKey('private', targetUser.id, 'SYSTEM');
@@ -85573,20 +86013,37 @@ app.post('/jb/api/punish', function (req, res) {
           content: msg, time: new Date().toLocaleString('zh-CN', { hour12: false }),
           type: 'text', isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
         });
+        /* ★ 不重复推送文本消息：安全中心卡片已写入 SYSTEM 历史并即时推送 */
       } catch (e) {}
     }
     /* 给举报人发「举报结果通知」卡片 */
     if (r.reporterId) {
-      emitToUser(r.reporterId, 'safety-notice', {
+      var _repCard = {
         id: 'safe_rep_' + Date.now().toString(36),
         type: 'safety',
         safetyKind: 'result',
         title: '举报结果通知',
         subtitle: '安全中心',
-        body: '举报对象：' + targetName + '\n审核结果：已确认有违规行为\n处理方式：已处置' + (note ? ('（' + note + '）') : ''),
+        body: '举报对象：' + targetName + '\n审核结果：' +
+          (action === 'none' ? '未发现违规' : (action === 'system' ? '已发送系统提示' : '已确认有违规行为并处置')) +
+          '\n处理方式：' + ({warn:'警告提醒',mute:'禁言',ban:'封禁',none:'无违规',system:'系统提示'}[action] || '已处理') +
+          (durationMin > 0 && (action === 'mute' || action === 'ban') ? '（' + _durTxt + '）' : '') +
+          (note ? ('\n备注：' + note) : ''),
         reportId: r.id,
         time: Date.now()
-      });
+      };
+      emitToUser(r.reporterId, 'safety-notice', _repCard);
+      addSafetyNotice(r.reporterId, _repCard); /* ★ 持久化到安全中心 */
+      try {
+        var _kr = getHistoryKey('private', r.reporterId, 'SYSTEM');
+        saveMessage('private', _kr, {
+          msgId: _repCard.id, from: 'SYSTEM', fromName: '安全中心', to: r.reporterId,
+          content: _repCard.body, time: new Date().toLocaleString('zh-CN', { hour12: false }),
+          type: 'safety', safetyKind: 'result', title: _repCard.title,
+          subtitle: _repCard.subtitle, body: _repCard.body, reportId: r.id,
+          isSystemNotice: true, recalled: false, recalledBy: null, readUsers: []
+        });
+      } catch (e2) {}
     }
     io.emit('jb-updated', { id: r.id, status: r.status, punishment: action });
     res.json({ ok:true, item:{ id:r.id, status:r.status, punishment:action } });
@@ -85604,8 +86061,12 @@ function apiAuth(req) {
       var tk = decodeURIComponent(sm[1]);
       if (typeof gwSessions === 'object' && gwSessions[tk]) {
         var _s = gwSessions[tk];
-        var _u = _s.userName || _s.name || _s.userId;
-        if (persistentUsers[_u]) return { id: persistentUsers[_u].id, name: _u };
+        /* ★ 安全更新：校验会话过期时间，过期会话立即失效 */
+        if (_s && _s.expires && _s.expires < Date.now()) { delete gwSessions[tk]; }
+        else {
+          var _u = _s && (_s.userName || _s.name || _s.userId);
+          if (_u && persistentUsers[_u]) return { id: persistentUsers[_u].id, name: _u };
+        }
       }
     }
     var uid = String((req.headers && req.headers['x-user-id']) || '');
@@ -85618,7 +86079,12 @@ function apiAuth(req) {
         var toks = _r.deviceTokens || [];
         for (var i = 0; i < toks.length; i++) {
           var _tt = toks[i] && (toks[i].token || toks[i]);
-          if (_tt && String(_tt) === dtk) return { id: String(_r.id), name: _n };
+          /* ★ 安全更新：恒定时间比较令牌，避免时序侧信道 */
+          if (_tt && String(_tt).length === String(dtk).length) {
+            var _diff = 0, _a = String(_tt), _b = String(dtk);
+            for (var _ci = 0; _ci < _a.length; _ci++) _diff |= _a.charCodeAt(_ci) ^ _b.charCodeAt(_ci);
+            if (_diff === 0) return { id: String(_r.id), name: _n };
+          }
         }
       }
     }
@@ -85633,6 +86099,7 @@ function apiRequireAuth(req, res) {
 
 /* ★ 按需名片数据 API（只读模式可用，减少主界面初始传输） */
 app.get('/api/profile', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   if (!apiRequireAuth(req, res)) return;
   try {
     var uid = String(req.query.userId || '');
@@ -85653,6 +86120,7 @@ app.get('/api/profile', function (req, res) {
 });
 
 app.get('/api/user/list', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   if (!apiRequireAuth(req, res)) return;
   try {
     var list = [];
@@ -85669,6 +86137,7 @@ app.get('/api/user/list', function (req, res) {
   } catch (e) { res.status(500).json({ok:false,error:e.message}); }
 });
 app.get('/api/groups', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   var me = apiRequireAuth(req, res);
   if (!me) return;
   try {
@@ -85686,6 +86155,7 @@ app.get('/api/groups', function (req, res) {
 });
 
 app.get('/api/history/session', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   var _me = apiRequireAuth(req, res);
   if (!_me) return;
   try {
@@ -85705,6 +86175,7 @@ app.get('/api/history/session', function (req, res) {
 });
 
 app.get('/api/history-bulk', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   try {
     var _tk = String(req.query.tk || '');
     var _rec = _hbTokens.get(_tk);
@@ -85785,22 +86256,117 @@ app.get('/sw.js', function (req, res) {
   ].join('\n'));
 });
 
-app.get('/manifest.json', function (req, res) {
-  res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
-  res.json({
-    name: '局域网·聊天',
-    short_name: '聊天局域网',
-    start_url: '/',
-    scope: '/',
-    display: 'standalone',
-    background_color: '#ededed',
-    theme_color: '#07c160',
-    icons: [
-      { src: '/favicon.ico', sizes: '64x64 32x32 16x16', type: 'image/x-icon' }
-    ]
-  });
+
+/* ===== 管理员专用：全服统计 API 与独立界面 ===== */
+app.get('/api/adminstats', function (req, res) {
+  var a = jbAuth(req);
+  if (!a) { res.status(401).json({ ok:false, error:'未登录' }); return; }
+  var _adm = (a.id && persistentUsers[a.id]) || persistentUsers[a.name] || {};
+  if (!_adm.isAdmin) { res.status(403).json({ ok:false, error:'需要管理员权限' }); return; }
+  try {
+    var now = Date.now();
+    var todayStart = new Date(); todayStart.setHours(0,0,0,0);
+    var t0 = todayStart.getTime(), w0 = t0 - 6 * 86400000;
+    var users = Object.keys(persistentUsers).map(function (k) { return persistentUsers[k]; });
+    var online = [], admins = [], vip = [], banned = [], muted = [];
+    userMap.forEach(function (u) { if (u && u.id && u.online) online.push(u); });
+    users.forEach(function (u) {
+      if (u.isAdmin) admins.push(u.name);
+      if (u.vip) vip.push(u.name);
+      if (u.banned || (u.banUntil && u.banUntil > now)) banned.push(u.name);
+      if (u.muted || (u.muteUntil && u.muteUntil > now)) muted.push(u.name);
+    });
+    var msgByType = {}, msgTotal = 0, todayMsgs = 0, weekMsgs = 0, sessions = 0;
+    var details = { hourDist: [], fileTypes: {}, clientDist: {}, groupMsgs: {} };
+    for (var _h = 0; _h < 24; _h++) details.hourDist.push(0);
+    var daily = [];
+    for (var d = 6; d >= 0; d--) daily.push({ date: new Date(t0 - d * 86400000).toISOString().slice(0,10), count: 0 });
+    var dailyIdx = {};
+    for (var di = 0; di < daily.length; di++) dailyIdx[daily[di].date] = di;
+    var activeMap = {}, fileBytes = 0, fileCount = 0;
+    for (var k in messageHistory) {
+      if (!messageHistory.hasOwnProperty(k)) continue;
+      var arr = messageHistory[k];
+      if (!Array.isArray(arr) || !arr.length) continue;
+      sessions++; msgTotal += arr.length;
+      for (var i = 0; i < arr.length; i++) {
+        var m = arr[i]; if (!m) continue;
+        var ty = m.type || 'text'; msgByType[ty] = (msgByType[ty] || 0) + 1;
+        var ts = m.ts || Date.parse(String(m.time || '').replace(/-/g, '/')) || 0;
+        if (ts) details.hourDist[new Date(ts).getHours()]++;
+        if (m.client) details.clientDist[m.client] = (details.clientDist[m.client] || 0) + 1;
+        if (k.indexOf('group_') === 0) details.groupMsgs[k.slice(6)] = (details.groupMsgs[k.slice(6)] || 0) + 1;
+        if (m.fileName && m.fileName.indexOf('.') > 0) {
+          var _ext = m.fileName.split('.').pop().toLowerCase().slice(0, 12);
+          details.fileTypes[_ext] = (details.fileTypes[_ext] || 0) + 1;
+        }
+        if (ts >= t0) todayMsgs++;
+        if (ts >= w0) weekMsgs++;
+        if (ts >= w0 && m.from) activeMap[m.from] = (activeMap[m.from] || 0) + 1;
+        var dk = new Date(ts).toISOString().slice(0,10);
+        if (dailyIdx[dk] != null) daily[dailyIdx[dk]].count++;
+        if (m.fileSize) { fileBytes += m.fileSize; fileCount++; }
+      }
+    }
+    var activeTop = Object.keys(activeMap).map(function (uid) {
+      var u = getUserById(uid);
+      return { id: uid, name: (u && u.name) || uid, count: activeMap[uid] };
+    }).sort(function (a,b) { return b.count - a.count; }).slice(0, 15);
+    var groups = [];
+    groupMap.forEach(function (g) {
+      groups.push({ id: g.id, name: g.name, members: g.members ? g.members.size : 0,
+        owner: g.owner, allMuted: !!g.allMuted, files: (g.files||[]).length,
+        albums: (g.albums||[]).length, votes: (g.votes||[]).length,
+        announcements: (g.announcements||[]).length });
+    });
+    groups.sort(function (a,b) { return b.members - a.members; });
+    var pendingReports = reportsList.filter(function (r) { return r.status === 'pending'; }).length;
+    var storage = { bytes: 0, files: 0 };
+    try {
+      fs.readdirSync(DATA_DIR).forEach(function (f) {
+        try { var st = fs.statSync(path.join(DATA_DIR, f)); if (st.isFile()) { storage.bytes += st.size; storage.files++; } } catch (e) {}
+      });
+    } catch (e) {}
+    var mem = process.memoryUsage();
+    res.json({
+      ok: true, generatedAt: now,
+      server: { uptimeSec: Math.round(process.uptime()), node: process.version,
+        rssMB: Math.round(mem.rss / 1048576), heapMB: Math.round(mem.heapUsed / 1048576),
+        storageMB: +(storage.bytes / 1048576).toFixed(2), storageFiles: storage.files },
+      users: { total: users.length, online: online.length, offline: users.length - online.length,
+        admins: admins, vip: vip.length, banned: banned, muted: muted,
+        onlineList: online.map(function (u) { return { id:u.id, name:u.name, level:u.level||0 }; }) },
+      messages: { total: msgTotal, today: todayMsgs, week: weekMsgs, sessions: sessions,
+        byType: msgByType, daily: daily, activeTop: activeTop,
+        attachedFiles: fileCount, attachedBytes: fileBytes },
+      groups: { total: groups.length, list: groups },
+      content: { music: musicList.length, feedback: feedbackList.length,
+        reports: reportsList.length, pendingReports: pendingReports,
+        stickers: Object.keys(persistentStickers || {}).length },
+      details: {
+        hourDist: details.hourDist, fileTypes: {}, clientDist: {}, groupMsgs: {},
+        bannedList: banned, mutedList: muted,
+        recentReports: reportsList.slice(-10).reverse().map(function (r) {
+          return { id: r.id, reporter: r.reporterName || r.reporterId, target: r.targetName || r.targetId,
+            reason: r.reason, status: r.status, time: r.time };
+        })
+      },
+      diskMessages: countDiskMessages()
+    });
+  } catch (e) { res.status(500).json({ ok:false, error:e.message }); }
 });
 
+app.get('/adminstats', function (req, res) {
+  try { res.setHeader('Content-Type','text/html; charset=utf-8'); res.setHeader('Cache-Control','no-cache'); } catch(e){}
+  var a = jbAuth(req);
+  if (!a) { res.redirect(302, '/login?returnTo=' + encodeURIComponent('/adminstats')); return; }
+  var _admRec = (a.id && persistentUsers[a.id]) || persistentUsers[a.name] || {};
+  var isAdmin = !!_admRec.isAdmin;
+  var head = "<!DOCTYPE html><html lang=\"zh-CN\"><head><meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><title>📊 全服统计 · 局域网·聊天</title>\n<style>*{box-sizing:border-box;margin:0;padding:0}\nbody{font-family:-apple-system,'PingFang SC','Microsoft YaHei',sans-serif;background:#0f1115;color:#e8eaed;line-height:1.6;padding:20px 16px 60px}\n.wrap{max-width:1080px;margin:0 auto}\nheader{display:flex;align-items:center;gap:12px;margin-bottom:18px;flex-wrap:wrap}\nh1{font-size:22px;color:#07c160}\na.btn{padding:7px 14px;border:1px solid #2e3440;border-radius:16px;color:#e8eaed;text-decoration:none;font-size:13px}\n.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-bottom:18px}\n.card{background:#1a1e24;border:1px solid #2e3440;border-radius:14px;padding:14px 16px}\n.card .k{font-size:12px;color:#888}\n.card .v{font-size:26px;font-weight:800;color:#07c160;margin-top:4px;font-variant-numeric:tabular-nums}\n.sec{background:#1a1e24;border:1px solid #2e3440;border-radius:14px;padding:16px;margin-bottom:14px}\n.sec h2{font-size:15px;color:#7dd3fc;margin-bottom:12px;display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px}\ntable{width:100%;border-collapse:collapse;font-size:13px}\nth,td{text-align:left;padding:7px 8px;border-bottom:1px solid #2e3440}\nth{color:#888;font-weight:600;font-size:12px}\n.bar{height:8px;background:#2e3440;border-radius:6px;overflow:hidden;min-width:60px}\n.bar>i{display:block;height:100%;background:linear-gradient(90deg,#07c160,#38d9a9);border-radius:6px}\n.tag{display:inline-block;padding:1px 8px;border-radius:9px;font-size:11px;background:rgba(7,193,96,.15);color:#07c160;margin-right:4px}\n.tag.red{background:rgba(229,57,53,.15);color:#f87171}\n.empty{color:#888;font-size:13px;padding:10px 0}\n.loading{text-align:center;color:#888;padding:40px}\n</style></head><body><div class=\"wrap\">\n<header><h1>📊 全服统计</h1><span style=\"flex:1\"></span>\n<a class=\"btn\" href=\"/\">返回主界面</a>\n__REFRESH__\n</header><div id=\"root\"><div class=\"loading\">正在加载…</div></div></div>".replace('__REFRESH__', isAdmin ? '<button class="btn" id="refreshBtn" style="cursor:pointer;font-family:inherit;">刷新</button>' : '');
+  var script = "var esc=function(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/\"/g,'&quot;')};\nvar fmt=function(n){return Number(n||0).toLocaleString('zh-CN')};\nvar MB=function(b){return (Number(b||0)/1048576).toFixed(2)+' MB'};\nfunction load(){\n document.getElementById('root').innerHTML='<div class=\"loading\">正在加载…</div>';\n fetch('/api/adminstats',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){\n  if(!d||!d.ok){document.getElementById('root').innerHTML='<div class=\"empty\">加载失败：'+esc(d&&d.error||'未知')+'</div>';return}\n  var u=d.users,m=d.messages,g=d.groups,c=d.content,s=d.server;\n  var maxDaily=Math.max(1,Math.max.apply(null,m.daily.map(function(x){return x.count})));\n  var maxActive=Math.max(1,Math.max.apply(null,m.activeTop.map(function(x){return x.count})));\n  var h='';\n  h+='<div class=\"grid\">'+\n   '<div class=\"card\"><div class=\"k\">用户总数 / 在线</div><div class=\"v\">'+fmt(u.total)+' <span style=\"font-size:14px;color:#888\">/ '+fmt(u.online)+'</span></div></div>'+\n   '<div class=\"card\"><div class=\"k\">消息总数（磁盘）</div><div class=\"v\">'+fmt(d.diskMessages)+'</div></div>'+\n   '<div class=\"card\"><div class=\"k\">今日 / 近7日消息</div><div class=\"v\">'+fmt(m.today)+' <span style=\"font-size:14px;color:#888\">/ '+fmt(m.week)+'</span></div></div>'+\n   '<div class=\"card\"><div class=\"k\">群组数</div><div class=\"v\">'+fmt(g.total)+'</div></div>'+\n   '<div class=\"card\"><div class=\"k\">待处理举报</div><div class=\"v\" style=\"color:'+(c.pendingReports?'#f87171':'#07c160')+'\">'+fmt(c.pendingReports)+'</div></div>'+\n   '<div class=\"card\"><div class=\"k\">运行时间 / 内存</div><div class=\"v\" style=\"font-size:18px\">'+Math.floor(s.uptimeSec/3600)+'h '+Math.floor(s.uptimeSec%3600/60)+'m <span style=\"font-size:13px;color:#888\">/ '+s.heapMB+'MB</span></div></div>'+\n   '</div>';\n  h+='<div class=\"sec\"><h2>🖥️ 服务端 <span style=\"font-size:12px;color:#888;font-weight:400\">'+esc(s.node)+' · 磁盘文件 '+fmt(s.storageFiles)+' 个 / '+s.storageMB+' MB · RSS '+s.rssMB+'MB</span></h2>'+\n   '<div style=\"display:flex;flex-wrap:wrap;gap:8px;font-size:13px;color:#aaa\">'+   '<span>用户：'+fmt(u.total)+'</span><span>在线：'+fmt(u.online)+'</span><span>离线：'+fmt(u.offline)+'</span>'+   '<span>VIP：'+fmt(u.vip)+'</span><span>管理员：'+u.admins.map(esc).join('、')+'</span>'+   '<span>封禁：'+(u.banned.length?u.banned.map(esc).join('、'):'无')+'</span>'+   '<span>禁言：'+(u.muted.length?u.muted.map(esc).join('、'):'无')+'</span></div></div>';\n  function _svgLine(vals, labels, color) {\n   var W=680,H=180,pad=32,step=(W-pad*2)/Math.max(1,vals.length-1);\n   var mx=Math.max(1,Math.max.apply(null,vals));\n   var pts=vals.map(function(v,i){return [pad+i*step, H-pad-(v/mx)*(H-pad*2)]});\n   var path=pts.map(function(p,i){return (i?'L':'M')+p[0].toFixed(1)+','+p[1].toFixed(1)}).join(' ');\n   var area=path+' L'+pts[pts.length-1][0].toFixed(1)+','+(H-pad)+' L'+pad+','+(H-pad)+' Z';\n   var s='<svg viewBox=\"0 0 '+W+' '+H+'\" style=\"width:100%;height:auto;display:block\">'+'<defs><linearGradient id=\"lgFill\" x1=\"0\" y1=\"0\" x2=\"0\" y2=\"1\"><stop offset=\"0%\" stop-color=\"'+color+'\" stop-opacity=\".35\"/>'+'<stop offset=\"100%\" stop-color=\"'+color+'\" stop-opacity=\"0\"/></linearGradient></defs>'+'<path d=\"'+area+'\" fill=\"url(#lgFill)\"/>';\n   s+='<path d=\"'+path+'\" fill=\"none\" stroke=\"'+color+'\" stroke-width=\"2.5\" stroke-linejoin=\"round\" stroke-linecap=\"round\"/>';\n   pts.forEach(function(p,i){s+='<circle cx=\"'+p[0].toFixed(1)+'\" cy=\"'+p[1].toFixed(1)+'\" r=\"3.5\" fill=\"#0f1115\" stroke=\"'+color+'\" stroke-width=\"2\"/>'+'<text x=\"'+p[0].toFixed(1)+'\" y=\"'+(p[1]-10).toFixed(1)+'\" fill=\"#bbb\" font-size=\"11\" text-anchor=\"middle\">'+vals[i]+'</text>'+'<text x=\"'+p[0].toFixed(1)+'\" y=\"'+(H-8)+'\" fill=\"#888\" font-size=\"10\" text-anchor=\"middle\">'+labels[i]+'</text>'});\n   return s+'</svg>';\n  }\n  h+='<div class=\"sec\"><h2>📈 消息趋势折线图（近 7 天）</h2>'+_svgLine(m.daily.map(function(x){return x.count}), m.daily.map(function(x){return x.date.slice(5)}), '#07c160')+'</div>';\n  var dt0=d.details||{};\n  if((dt0.hourDist||[]).length===24){\n   h+='<div class=\"sec\"><h2>🕐 24 小时消息趋势折线图</h2>'+_svgLine(dt0.hourDist, dt0.hourDist.map(function(_,i){return i+''}), '#7dd3fc')+'</div>';\n  }\n  h+='<div class=\"sec\"><h2>📈 最近 7 天消息量</h2><table><tr><th>日期</th><th>数量</th><th>趋势</th></tr>';\n  m.daily.forEach(function(x){h+='<tr><td>'+x.date+'</td><td>'+fmt(x.count)+'</td><td><div class=\"bar\"><i style=\"width:'+Math.round(x.count/maxDaily*100)+'%\"></i></div></td></tr>'});\n  h+='</table></div>';\n  h+='<div class=\"sec\"><h2>💬 消息类型分布 <span style=\"font-size:12px;color:#888;font-weight:400\">内存会话 '+fmt(m.sessions)+' · 附件 '+fmt(m.attachedFiles)+' ('+MB(m.attachedBytes)+')</span></h2><table><tr><th>类型</th><th>条数</th><th>占比</th></tr>';\n  Object.keys(m.byType).sort(function(a,b){return m.byType[b]-m.byType[a]}).forEach(function(t){var n=m.byType[t];h+='<tr><td>'+esc(t)+'</td><td>'+fmt(n)+'</td><td><div class=\"bar\"><i style=\"width:'+Math.round(n/Math.max(1,m.total)*100)+'%\"></i></div></td></tr>'});\n  h+='</table></div>';\n  h+='<div class=\"sec\"><h2>🔥 近 7 日活跃用户</h2>'+(m.activeTop.length?'<table><tr><th>排名</th><th>用户</th><th>消息数</th><th></th></tr>':'<div class=\"empty\">暂无数据</div>');\n  m.activeTop.forEach(function(x,i){h+='<tr><td>'+(i+1)+'</td><td>'+esc(x.name)+' <span style=\"color:#888;font-size:11px\">'+esc(x.id)+'</span></td><td>'+fmt(x.count)+'</td><td><div class=\"bar\"><i style=\"width:'+Math.round(x.count/maxActive*100)+'%\"></i></div></td></tr>'});\n  if(m.activeTop.length)h+='</table>';h+='</div>';\n  h+='<div class=\"sec\"><h2>👥 群组详情 <span style=\"font-size:12px;color:#888;font-weight:400\">共 '+g.total+' 个</span></h2><table><tr><th>群名</th><th>成员</th><th>群主</th><th>文件/相册/投票/公告</th><th>状态</th></tr>';\n  g.list.forEach(function(x){h+='<tr><td>'+esc(x.name)+'</td><td>'+fmt(x.members)+'</td><td>'+esc(x.owner)+'</td><td>'+x.files+'/'+x.albums+'/'+x.votes+'/'+x.announcements+'</td><td>'+(x.allMuted?'<span class=\"tag red\">全员禁言</span>':'<span class=\"tag\">正常</span>')+'</td></tr>'});\n  h+='</table></div>';\n  h+='<div class=\"sec\"><h2>🟢 在线用户 <span style=\"font-size:12px;color:#888;font-weight:400\">'+u.onlineList.length+' 人</span></h2>'+\n   (u.onlineList.length?'<div style=\"display:flex;flex-wrap:wrap;gap:6px\">'+u.onlineList.map(function(x){return '<span class=\"tag\">'+esc(x.name)+' · LV'+(x.level||0)+'</span>'}).join('')+'</div>':'<div class=\"empty\">暂无在线用户</div>')+'</div>';\n  h+='<div class=\"sec\"><h2>📦 内容统计</h2><div style=\"display:flex;flex-wrap:wrap;gap:14px;font-size:13px;color:#aaa\">'+   '<span>音乐：'+fmt(c.music)+'</span><span>反馈：'+fmt(c.feedback)+'</span><span>举报：'+fmt(c.reports)+'（待处理 '+fmt(c.pendingReports)+'）</span>'+   '<span>表情包用户：'+fmt(c.stickers)+'</span></div></div>';\n  var dt=d.details||{};\n  var maxHour=Math.max(1,Math.max.apply(null,dt.hourDist||[1]));\n  /* SVG 环形饼图：消息类型分布 */\n  var _bt=Object.keys(m.byType||{}).sort(function(a,b){return m.byType[b]-m.byType[a]}).slice(0,8);\n  var _btSum=Math.max(1,_bt.reduce(function(s,k){return s+m.byType[k]},0));\n  var _pieCols=['#07c160','#38d9a9','#7dd3fc','#ffd86b','#ff8a65','#ff6b9d','#a78bfa','#67e8f9'];\n  var _ang=-Math.PI/2, _pie='';\n  _bt.forEach(function(k,i){var frac=m.byType[k]/_btSum, a2=_ang+frac*Math.PI*2, large=frac>0.5?1:0;\n   var x1=60+50*Math.cos(_ang),y1=60+50*Math.sin(_ang),x2=60+50*Math.cos(a2),y2=60+50*Math.sin(a2);\n   _pie+='<path d=\"M60,60 L'+x1.toFixed(1)+','+y1.toFixed(1)+' A50,50 0 '+large+',1 '+x2.toFixed(1)+','+y2.toFixed(1)+' Z\" fill=\"'+_pieCols[i]+'\" stroke=\"#1a1e24\"/>';\n   _ang=a2});\n  h+='<div class=\"sec\"><h2>🥧 消息类型占比</h2><div style=\"display:flex;align-items:center;gap:20px;flex-wrap:wrap\">'+'<svg viewBox=\"0 0 120 120\" style=\"width:120px;height:120px;flex:none\">'+_pie+'<circle cx=\"60\" cy=\"60\" r=\"26\" fill=\"#1a1e24\"/></svg>'+'<div style=\"display:flex;flex-wrap:wrap;gap:8px;font-size:12px\">'+_bt.map(function(k,i){return '<span><i style=\"display:inline-block;width:10px;height:10px;border-radius:3px;background:'+_pieCols[i]+';margin-right:5px\"></i>'+esc(k)+' '+fmt(m.byType[k])+'</span>'}).join('')+'</div></div></div>';\n  /* 在线用户等级分布 */\n  var _lv={};\n  (u.onlineList||[]).forEach(function(x){var k='LV'+(x.level||0);_lv[k]=(_lv[k]||0)+1});\n  h+='<div class=\"sec\"><h2>🎖 在线用户等级分布</h2><div style=\"display:flex;flex-wrap:wrap;gap:8px\">'+(Object.keys(_lv).length?Object.keys(_lv).sort().map(function(k){return '<span class=\"tag\">'+esc(k)+' '+_lv[k]+'人</span>'}).join(''):'<span class=\"empty\">暂无在线用户</span>')+'</div></div>';\n  h+='<div class=\"sec\"><h2>🕐 24小时消息分布</h2><div style=\"display:flex;align-items:flex-end;gap:3px;height:90px\">';\n  (dt.hourDist||[]).forEach(function(n,hr){h+='<div title=\"'+hr+':00 · '+n+'条\" style=\"flex:1;height:'+Math.max(2,Math.round(n/maxHour*80))+'px;background:linear-gradient(180deg,#07c160,#0a7c43);border-radius:3px 3px 0 0\"></div>'});\n  h+='</div><div style=\"display:flex;justify-content:space-between;font-size:11px;color:#888;margin-top:4px\"><span>00:00</span><span>12:00</span><span>23:00</span></div></div>';\n  var gRank=Object.keys(dt.groupMsgs||{}).sort(function(a,b){return dt.groupMsgs[b]-dt.groupMsgs[a]}).slice(0,10);\n  h+='<div class=\"sec\"><h2>💬 群消息排行</h2>'+(gRank.length?'<table><tr><th>群ID</th><th>消息数</th></tr>'+gRank.map(function(k){return '<tr><td>'+esc(k)+'</td><td>'+fmt(dt.groupMsgs[k])+'</td></tr>'}).join('')+'</table>':'<div class=\"empty\">暂无</div>')+'</div>';\n  var ft=Object.keys(dt.fileTypes||{}).sort(function(a,b){return dt.fileTypes[b]-dt.fileTypes[a]}).slice(0,10);\n  var cl=Object.keys(dt.clientDist||{}).sort(function(a,b){return dt.clientDist[b]-dt.clientDist[a]});\n  h+='<div class=\"sec\"><h2>📎 附件类型 / 客户端分布</h2><div style=\"display:flex;flex-wrap:wrap;gap:8px;font-size:12px\">'+   ft.map(function(k){return '<span class=\"tag\">.'+esc(k)+' '+fmt(dt.fileTypes[k])+'</span>'}).join('')+   (ft.length?'':'<span class=\"empty\">暂无附件</span>')+'</div><div style=\"display:flex;flex-wrap:wrap;gap:8px;font-size:12px;margin-top:10px\">'+   cl.map(function(k){return '<span class=\"tag\">'+esc(k)+' '+fmt(dt.clientDist[k])+'</span>'}).join('')+'</div></div>';\n  h+='<div class=\"sec\"><h2>🚨 最近举报 / 风控</h2>'+   ((dt.recentReports||[]).length?'<table><tr><th>举报人</th><th>被举报</th><th>原因</th><th>状态</th></tr>'+   dt.recentReports.map(function(r){return '<tr><td>'+esc(r.reporter)+'</td><td>'+esc(r.target)+'</td><td>'+esc(r.reason)+'</td><td>'+esc(r.status)+'</td></tr>'}).join('')+'</table>':'<div class=\"empty\">暂无举报</div>')+'</div>';\n  document.getElementById('root').innerHTML=h;\n }).catch(function(){document.getElementById('root').innerHTML='<div class=\"empty\">网络错误</div>'});\n}\nload();\nvar rb=document.getElementById('refreshBtn');if(rb)rb.onclick=load;\nvar _autoTimer=null;var ab=document.getElementById('autoBtn');if(ab)ab.onclick=function(){if(_autoTimer){clearInterval(_autoTimer);_autoTimer=null;ab.textContent='自动刷新：关'}else{_autoTimer=setInterval(load,30000);ab.textContent='自动刷新：开'}};\nvar eb=document.getElementById('exportBtn');if(eb)eb.onclick=function(){fetch('/api/adminstats',{credentials:'same-origin'}).then(function(r){return r.json()}).then(function(d){var b=new Blob([JSON.stringify(d,null,2)],{type:'application/json'});var a=document.createElement('a');a.href=URL.createObjectURL(b);a.download='adminstats-'+new Date().toISOString().slice(0,10)+'.json';a.click();setTimeout(function(){URL.revokeObjectURL(a.href)},1000)})};";
+  if (!isAdmin) script = 'document.getElementById("root").innerHTML="<div class=\"empty\">需要管理员权限查看全服统计</div>";';
+  res.end(head + '<script>' + script + '</script></body></html>');
+});
 app.get('/root', function (req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
@@ -86097,7 +86663,7 @@ app.get('/manifest.json', function (req, res) {
 });
 
 
-/* ===== /yinyong：引用 / 借鉴的开源软件清单 ===== */
+/* /yinyong：引用 / 借鉴的开源软件清单 */
 app.get('/yinyong', function (req, res) {
   res.setHeader('Content-Type', 'text/html; charset=utf-8');
   res.setHeader('Cache-Control', 'no-cache');
@@ -86109,8 +86675,8 @@ app.get('/yinyong', function (req, res) {
   var _u = _sess ? String(_sess.userName || '') : '';
   var _nav = _u
     ? ('<span class="nav-user">👤 ' + _e(_u) + '</span>' +
-       '<a class="nav-btn-logout" href="/download/logout?returnTo=/yingyong">退出</a>')
-    : '<a class="nav-login" href="/login?returnTo=/yingyong">登录</a>';
+       '<a class="nav-btn-logout" href="/download/logout?returnTo=/yinyong">退出</a>')
+    : '<a class="nav-login" href="/login?returnTo=/yinyong">登录</a>';
 
   var rowHtml = [
     '<tr><td><b>' + _e("Node.js") + '</b></td>' +
@@ -86247,7 +86813,7 @@ app.get('/yinyong', function (req, res) {
     '  <nav class="nav-menu">',
     '    <a href="/gw">首页</a><a href="/gy">关于</a><a href="/log">版本日志</a>',
     '    <a href="/download">下载中心</a><a href="/privacy">隐私政策</a>',
-    '    <a href="/yingyong" class="active">开源软件</a><a href="/kf">反馈中心</a>',
+    '    <a href="/yinyong" class="active">开源软件</a><a href="/kf">反馈中心</a>',
     '  </nav>',
     '  <button type="button" class="theme-btn" id="themeToggle" title="切换主题">🌓</button>',
     '  ' + _nav,
@@ -86293,7 +86859,7 @@ app.get('/yinyong', function (req, res) {
     '<footer class="footer"><div class="links">',
     '  <a href="/gw">首页</a><a href="/gy">关于</a><a href="/log">版本日志</a>',
     '  <a href="/download">下载中心</a><a href="/privacy">隐私政策</a>',
-    '  <a href="/yingyong">开源软件</a><a href="/kf">反馈中心</a>',
+    '  <a href="/yinyong">开源软件</a><a href="/kf">反馈中心</a>',
     '</div><div>© ' + new Date().getFullYear() + ' 局域网·聊天 · v' + _yv + '</div></footer>',
     '<script>(function(){',
     '  var KEY="gwTheme";var mq=window.matchMedia?window.matchMedia("(prefers-color-scheme: dark)"):null;',
@@ -86438,7 +87004,7 @@ app.get('/privacy', function (req, res) {
     '    <a href="/download">下载中心</a>',
     '    <a href="/gy">关于</a>',
     '    <a href="/privacy" class="active">隐私政策</a>',
-    '    <a href="/yingyong">开源软件</a>',
+    '    <a href="/yinyong">开源软件</a>',
     '  </nav>',
     '  <button type="button" class="theme-btn" id="themeToggle" title="切换主题">🌓</button>',
     '  ' + _loginNav,
@@ -86452,7 +87018,7 @@ app.get('/privacy', function (req, res) {
     '<main class="wrap">',
     '  <section><h2>📌 一、总则</h2>',
     '    <p>本应用为<strong>局域网内即时通讯演示工具</strong>，运行在你自己的服务器（Node.js 单文件服务端）上。所有数据默认保存在服务器的 <code>./files/</code> 目录中，不经过任何第三方云服务，不由开发者集中托管。</p>',
-    '    <p>本政策适用于本应用的网页客户端、Web 终端、官网（/gw）、下载中心（/download）、反馈中心（/kf）、隐私页（/privacy）、开源软件页（/yingyong）以及人格测评（/mbti）等全部页面与功能。</p>',
+    '    <p>本政策适用于本应用的网页客户端、Web 终端、官网（/gw）、下载中心（/download）、反馈中心（/kf）、隐私页（/privacy）、开源软件页（/yinyong）以及人格测评（/mbti）等全部页面与功能。</p>',
     '    <div class="callout">使用本应用即表示你已阅读并理解本政策。如不同意，请停止使用并删除你的本地数据。</div>',
     '  </section>',
     '  <section><h2>📦 二、我们收集的信息</h2><ul>',
@@ -86491,7 +87057,7 @@ app.get('/privacy', function (req, res) {
     '  <section><h2>📮 八、联系我们</h2>',
     '    <p>如对本政策有疑问、需要访问/更正/删除你的数据，或对数据处理有异议，可通过应用内「📮 反馈中心」提交工单，或/privacy 直接联系服务器管理员。我们会在合理期限内处理你的请求。</p></section>',
     '  <section><h2>🧩 九、第三方开源组件</h2>',
-    '    <p>本应用使用多个开源软件（如 Node.js、Express、Socket.IO、PeerJS、terser 等），它们各自的版权归原作者所有，按其开源许可证（MIT / BSD / MPL-2.0 等）授权使用。完整清单、版本与许可证详见 <a href="/yingyong" style="color:var(--accent)">开源软件与引用 /yingyong</a> 页面。这些组件的网络请求（如 PeerJS 信令、TURN 中继、IP 归属地查询）仅在对应功能启用时发生。</p></section>',
+    '    <p>本应用使用多个开源软件（如 Node.js、Express、Socket.IO、PeerJS、terser 等），它们各自的版权归原作者所有，按其开源许可证（MIT / BSD / MPL-2.0 等）授权使用。完整清单、版本与许可证详见 <a href="/yinyong" style="color:var(--accent)">开源软件与引用 /yinyong</a> 页面。这些组件的网络请求（如 PeerJS 信令、TURN 中继、IP 归属地查询）仅在对应功能启用时发生。</p></section>',
     '  <section><h2>👶 十、未成年人保护</h2>',
     '    <p>本应用面向局域网技术学习与内部演示，不面向未满 14 周岁的未成年人。若你是未成年人的监护人，发现其使用了本应用并提供了个人信息，可通过反馈中心联系我们删除相关数据。</p></section>',
     '</main>',
@@ -86502,7 +87068,7 @@ app.get('/privacy', function (req, res) {
     '    <a href="/download">下载中心</a>',
     '    <a href="/gy">关于</a>',
     '    <a href="/privacy">隐私政策</a>',
-    '    <a href="/yingyong">开源软件</a>',
+    '    <a href="/yinyong">开源软件</a>',
     '    <a href="/kf">反馈中心</a>',
     '  </div>',
     '  <div>© ' + new Date().getFullYear() +
@@ -86598,8 +87164,6 @@ function attackGuardMiddleware(req, res, next) {
     return;
   }
 
-  /* ★ 修复图片不显示：聊天里一次渲染几十张图会瞬间打满单 IP 限流
-     （120 次 / 10 秒）→ 后面的图全部 429 破图。静态文件读取不计入限流。 */
   var _isStaticFile = (req.path.indexOf('/api/file/') === 0);
   if (!_isStaticFile &&
       !_agRateCheck(agState.ipHttpHist, ip, AG.HTTP_WINDOW_MS, AG.MAX_HTTP_PER_IP)) {
@@ -87367,10 +87931,9 @@ app.post('/api/upload-file', attackGuardMiddleware, csrfGuard,
 
 /* 大文件下载/预览接口：带 20MB/s 限速、断点续传与 LRU 更新 */
 app.get('/api/file/:fileId', function (req, res) {
+  if (!apiAuth(req)) { return res.status(401).end('unauthorized'); }
   try {
     var fileId = String(req.params.fileId || '');
-    /* ★ 安全加固：原实现只拦 '..'，Windows 下 '..\\' 或绝对路径仍可能穿越。
-       改为白名单字符 + 仅允许单段文件名 + 分隔符/NUL 全拒绝。 */
     if (!fileId || fileId.length > 200 ||
         fileId.indexOf('..') !== -1 ||
         fileId.indexOf('/') !== -1 || fileId.indexOf('\\') !== -1 ||
@@ -88058,6 +88621,7 @@ function buildStatsPayload() {
 }
 
 app.get('/api/stats', attackGuardMiddleware, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   var sess = gwGetSession(req);
   if (!sess) {
     console.warn('⚠️ [stats] 未登录：cookie=' +
@@ -88094,24 +88658,37 @@ app.get('/api/stats', attackGuardMiddleware, function (req, res) {
 
 
 app.get('/api/ip-location', attackGuardMiddleware, function (req, res) {
-  var ip = String((req.query && req.query.ip) || _getRealIp(req));
-  if (!ip) { res.status(400).json({ ok: false, error: '缺少 IP' }); return; }
+  if (!jbAuth(req)) { res.status(401).json({ ok:false, error:'请先登录' }); return; }
+  var ip = String((req.query && req.query.ip) || _getRealIp(req)).trim().slice(0, 64);
+  if (!ip || !/^[0-9a-fA-F.:]+$/.test(ip)) { res.status(400).json({ ok: false, error: 'IP 格式不合法' }); return; }
+  res.setHeader('Cache-Control', 'private, max-age=300');
   var _cf = req.headers && req.headers['cf-ipcountry'];
   var loc = getIpLocation(ip, _cf);
   if (!loc) {
     res.json({ ok: true, ip: ip, location: null, regionText: '未知' });
     return;
   }
+  var _ver = ip.indexOf(':') !== -1 ? 'IPv6' : 'IPv4';
+  var _parts = [loc.country, loc.province, loc.city, loc.isp].filter(function (x) { return x && x !== '0'; });
+  /* ★ 详细 IP 信息：原始字段 + 格式化全文 + 版本/内网判定 */
   res.json({
     ok: true,
     ip: ip,
+    version: _ver,
+    isLan: !!_isLanIp(_agNormIp(ip)),
     location: {
-      country: loc.country,
-      province: loc.province,
-      city: loc.city,
-      isp: loc.isp
+      country: loc.country || '',
+      province: loc.province || '',
+      city: loc.city || '',
+      isp: loc.isp || '',
+      district: loc.district || '',
+      longitude: loc.longitude || '',
+      latitude: loc.latitude || '',
+      timezone: loc.timezone || '',
+      raw: loc.raw || ''
     },
-    regionText: loc.regionText
+    regionText: loc.regionText || _parts.join(' · ') || '未知',
+    detailText: _parts.join(' · ') || loc.regionText || '未知'
   });
 });
 
@@ -88136,6 +88713,12 @@ app.get('/api/ip-status', attackGuardMiddleware, function (req, res) {
   }
 });
 
+
+function _apiNeedAuth(req, res) {
+  if (apiAuth(req)) return false;
+  res.status(401).json({ ok:false, error:'请先登录（需要登录令牌）' });
+  return true;
+}
 
 /* ===== /api 专用错误处理：任何未捕获错误都返回 JSON，绝不吐 HTML ===== */
 app.use('/api', function (err, req, res, next) {
@@ -88259,6 +88842,7 @@ app.get('/api/ai-api-config', function (req, res) {
 /* ★ v0.43.0：公告 API —— 读取公开；发布/关闭需管理员登录 */
 /* ★ 整体聊天记录导出/导入（管理员）：导出全部内存+归档会话；导入合并到 messageHistory */
 app.get('/api/history/export-all', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   try {
     var _me = null;
     try { var _sid = socketIdByUser && socketIdByUser(req); } catch (e) {}
@@ -88320,6 +88904,7 @@ app.post('/api/history/import-all', attackGuardMiddleware, express.json({ limit:
 
 /* ★ 地址搜索 → 坐标：优先百度 suggest（国内可达），失败回退 Nominatim */
 app.get('/api/geocode', function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   var q = String((req.query && req.query.q) || '').trim().slice(0, 100);
   if (!q) { res.json({ ok:false, error:'请输入地点名' }); return; }
   var bu = 'https://map.baidu.com/su?wd=' + encodeURIComponent(q) + '&cid=0&type=0';
@@ -88790,15 +89375,11 @@ app.get('/api/admin/cleanorphans', attackGuardMiddleware, function (req, res) {
 });
 
 
-/* ==================================================================
-   ★ DSH HTTP 路由（必须注册在 404 兜底之前）
-   ================================================================== */
+/* DSH HTTP 路由 */
 var DSH_JSON = express.json({ limit: '256kb' });
 
 /* 管理员鉴权：gw_session 或 adminDevTokens，或本地回环（运维脚本） */
 function dshIsAdminReq(req) {
-  /* ★ 安全：不再仅凭回环地址放行管理员端点（本机恶意页面/脚本也能打 127.0.0.1）。
-     必须提供有效管理员会话、管理员调试令牌，或显式的运维令牌。 */
   try {
     const s = gwGetSession(req);
     if (s && s.userName && persistentUsers[s.userName] &&
@@ -88838,7 +89419,7 @@ app.use(function (req, res, next) {
   next();
 });
 
-/* ---- P0-B /health ---- */
+/* ---- /health ---- */
 app.get('/health', function (req, res) {
   const h = dshHealth();
   res.status(h.ok ? 200 : 503);
@@ -88850,16 +89431,16 @@ app.get('/health/quick', function (req, res) {
   res.json({ ok: true, uptimeSec: Math.round((Date.now() - DSH.startedAt) / 1000) });
 });
 
-/* ---- P3 /metrics ---- */
+/* ---- /metrics ---- */
 app.get('/metrics', function (req, res) {
   res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
   res.setHeader('Cache-Control', 'no-store');
   res.end(dshMetricsText());
 });
 
-/* ---- P0-D 日志查询 ---- */
-/* P0-C CI 静态扫描（只读自身源码，CI/流水线可直接调用） */
-/* 通话记录查询 */
+/* ---- /api/call/log ---- */
+/* /api/scan （只读自身源码，CI/流水线可直接调用） */
+/* /api/logs 通话记录查询 */
 app.get('/api/call/log', dshAdminGuard, function (req, res) {
   var uid = req.query && req.query.userId ? String(req.query.userId) : '';
   var limit = parseInt(req.query && req.query.limit, 10) || 50;
@@ -88888,13 +89469,15 @@ app.get('/api/scan', function (req, res) {
 });
 
 app.get('/api/logs', dshAdminGuard, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   const limit = Math.min(500, parseInt(req.query && req.query.limit, 10) || 100);
   const level = req.query && req.query.level ? String(req.query.level) : '';
   res.json({ ok: true, entries: dshReadLogs(limit, level) });
 });
 
-/* ---- P0-E 阈值配置中心 ---- */
+/* ---- 阈值配置中心 ---- */
 app.get('/api/config/thresholds', dshAdminGuard, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   res.json({ ok: true, config: dshAllThresholds() });
 });
 app.post('/api/config/thresholds', dshAdminGuard, DSH_JSON, function (req, res) {
@@ -88910,8 +89493,9 @@ app.post('/api/config/thresholds', dshAdminGuard, DSH_JSON, function (req, res) 
   res.json({ ok: true, changed: changed, config: dshAllThresholds() });
 });
 
-/* ---- P1 全文检索 ---- */
+/* ---- 全文检索 ---- */
 app.get('/api/search', dshAdminGuard, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   const q = String((req.query && req.query.q) || '').trim().slice(0, 200);
   if (!q) return res.json({ ok: false, error: 'missing q' });
   const limit = Math.min(dshT('searchMaxResults'), parseInt(req.query && req.query.limit, 10) || 20);
@@ -88921,14 +89505,16 @@ app.post('/api/search/reindex', dshAdminGuard, function (req, res) {
   res.json({ ok: true, indexed: dshIndexHistory() });
 });
 
-/* ---- P1 审计流水 ---- */
+/* ---- 审计流水 ---- */
 app.get('/api/audit', dshAdminGuard, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   const limit = Math.min(500, parseInt(req.query && req.query.limit, 10) || 100);
   res.json({ ok: true, entries: dshAuditList(limit) });
 });
 
-/* ---- P1 备份 / 回滚 ---- */
+/* ---- 备份 / 回滚 ---- */
 app.get('/api/backups', dshAdminGuard, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   res.json({ ok: true, backups: dshBackupList() });
 });
 app.post('/api/backups', dshAdminGuard, function (req, res) {
@@ -88942,8 +89528,9 @@ app.post('/api/backups/restore', dshAdminGuard, DSH_JSON, function (req, res) {
   res.status(r.ok ? 200 : 400).json(r);
 });
 
-/* ---- P1 证书管理 ---- */
+/* ---- 证书管理 ---- */
 app.get('/api/cert', dshAdminGuard, function (req, res) {
+  if (_apiNeedAuth(req, res)) return;
   let subject = '', issuer = '', notAfter = '';
   try {
     /* ★ 用 Node 内置 X509Certificate 读取证书信息，替代 openssl 命令 */
@@ -88964,7 +89551,7 @@ app.post('/api/cert/renew', dshAdminGuard, function (req, res) {
   res.status(r.ok ? 200 : 500).json(r);
 });
 
-/* ---- P1 CSRF Token（与现有 Origin 校验叠加） ---- */
+/* ---- CSRF Token（与现有 Origin 校验叠加） ---- */
 app.get('/api/csrf-token', function (req, res) {
   const sid = String(req.headers['x-session-id'] || req.ip || 'anon');
   const token = crypto.randomBytes(24).toString('hex');
@@ -88975,14 +89562,14 @@ app.get('/api/csrf-token', function (req, res) {
   res.json({ ok: true, token: token, ttlMs: dshT('csrfTtlMs') });
 });
 
-/* ---- P1 CSP 违规上报 ---- */
+/* ---- CSP 违规上报 ---- */
 app.post('/api/csp-report', DSH_JSON, function (req, res) {
   DSH.metrics.cspReports++;
   dshLog('warn', 'csp.violation', { report: req.body });
   res.status(204).end();
 });
 
-/* ---- P3 mDNS / 局域网发现端点 ---- */
+/* ---- mDNS / 局域网发现端点 ---- */
 app.get('/api/discovery', function (req, res) {
   const peers = [];
   for (const k in DSH.discoveredPeers) {
@@ -89014,7 +89601,7 @@ app.post('/api/cleanup/filestore', dshAdminGuard, function (req, res) {
   res.json(Object.assign({ ok: true }, r));
 });
 
-/* ---- P1 登录防爆破状态查询 / P2 群元数据 / 配置下发 ---- */
+/* ---- 登录防爆破状态查询 / P2 群元数据 / 配置下发 ---- */
 app.get('/api/dsh/status', function (req, res) {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ ok: true, version: 'dsh-inline-1.0',
@@ -89238,7 +89825,7 @@ var _globalConnTimestamps = [];
 
 io.on('connection', function (socket) {
 
-  /* ★ Socket 爆发连接检测：防瞬间建立数万连接耗尽文件描述符 */
+  /* Socket 爆发连接检测：防瞬间建立数万连接耗尽文件描述符 */
   var _now = Date.now();
   _globalConnTimestamps.push(_now);
   while (_globalConnTimestamps.length > 0 && _globalConnTimestamps[0] < _now - 1000) {
@@ -89253,7 +89840,7 @@ io.on('connection', function (socket) {
   var _agIp = _getRealIpFromSocket(socket);
   socket.data._agIp = _agIp;
 
-  /* ================= DSH P2 业务事件 ================= */
+  /* DSH P2 业务事件 */
   /* 登录成功后冲刷离线队列 + 下发扩展能力状态 */
   socket.on('dsh-ready', function () {
     try {
@@ -89599,7 +90186,7 @@ io.on('connection', function (socket) {
     return;
   }
 
-  /* ★ 经 Cloudflare 代理（隧道）的连接豁免频率检查：
+  /* 经 Cloudflare 代理（隧道）的连接豁免频率检查：
      ① 隧道下 socket.io polling/升级失败重连频率天然偏高；
      ② 多用户经同一 CF 出口共享 IP，按 IP 限频会误伤正常用户。
      并发上限与封禁检查仍然生效。 */
@@ -89634,7 +90221,7 @@ io.on('connection', function (socket) {
     socket.data._agIp = socket.data._agIp || _agIp;
   } catch (eS) {}
 
-  /* ★ 大包探针：记录 >60KB 的出站 socket 负载（排查隧道下大响应死亡） */
+  /* 大包探针：记录 >60KB 的出站 socket 负载（排查隧道下大响应死亡） */
   try {
     var _origEmit = socket.emit.bind(socket);
     socket.emit = function (ev) {
@@ -89758,6 +90345,10 @@ io.on('connection', function (socket) {
     'group-files-get': 1,'group-albums-get': 1,'group-votes-get': 1,'group-announcements-get': 1,
     'group-apply-log-get': 1,'group-activity-get': 1,'friend-info-get': 1,'user-info-get': 1,
     'profile-get': 1,'moment-get': 1,'moments-get': 1,'music-list': 1,'devices-get': 1,
+    /* ★ 只读模式仍允许空间动态（发帖/点赞/评论/删除本人）与表情包读取 */
+    'moment-post': 1,'moment-new': 1,'moment-feed': 1,'moment-like': 1,'moment-comment': 1,
+    'moment-comment-delete': 1,'moment-deleted': 1,'moment-liked': 1,'moment-commented': 1,
+    'sticker-list': 1,'sticker-updated': 1,'sticker-upload': 1,'sticker-delete': 1,
     'wallet-get': 1,'redpacket-info': 1,'get-blocks': 1,'contact-tags-get': 1,'remarks-get': 1,
     'scheduled-list': 1,'auto-reply-list': 1,'keyword-rules-get': 1,'shortcuts-get': 1,
     'time-theme-get': 1,'net-ping': 1,'get-my-history': 1,'get-groups': 1,'history-sync-start': 1,
@@ -89940,9 +90531,21 @@ io.on('connection', function (socket) {
           delete pendingTestAdmins[name];
           pending = null;
         }
+        /* 空密码 = 申请验证码（首次或重试），始终返回 TEST_ADMIN_CODE_REQUIRED 让客户端弹输入框；
+           只有非空密码才走校验。修复"第二次点击按钮卡在验证码错误"问题 */
+        if (!inputPwd) { pending = null; }
         if (!pending) {
-          var code = genVerifyCode();
+          /* 同一 IP 在 2 分钟内重复申请时复用上次验证码，避免用户抄码后再次点击登录导致码失效 */
+          var _ipNow = '';
+          try { _ipNow = _getRealIpFromSocket(socket); } catch (eIP) {}
+          var _reuse = null;
+          try {
+            var _prev = pendingTestAdmins['_last_' + name];
+            if (_prev && _prev.ip === _ipNow && (Date.now() - _prev.at) < 120000) _reuse = _prev.code;
+          } catch (eRP) {}
+          var code = _reuse || genVerifyCode();
           pendingTestAdmins[name] = { code: code, expires: Date.now() + 300000 };
+          pendingTestAdmins['_last_' + name] = { code: code, ip: _ipNow, at: Date.now() };
           console.log('\n=============================================');
           console.log('🧪 测试管理员 ' + name + ' 请求登录');
           console.log('🔑 验证码：' + code + '（5分钟内有效）');
@@ -89950,8 +90553,13 @@ io.on('connection', function (socket) {
           socket.emit('login-error', 'TEST_ADMIN_CODE_REQUIRED');
           return;
         }
-        var isValid = (inputPwd === hashSecret(pending.code)) ||
-                      (inputPwd === pending.code);
+        /* 兼容三种提交形式：
+           ① 原文验证码  ② 服务端 PBKDF2 哈希  ③ 客户端 SHA-256('lanchat::secret::' + code) */
+        var _clientHash = '';
+        try { _clientHash = crypto.createHash('sha256').update('lanchat::secret::' + pending.code).digest('hex'); } catch (eCH) {}
+        var isValid = (inputPwd === pending.code) ||
+                      (inputPwd === hashSecret(pending.code)) ||
+                      (!!_clientHash && inputPwd.toLowerCase() === _clientHash.toLowerCase());
         if (!isValid) {
           socket.emit('login-error', '测试管理员验证码错误');
           return;
@@ -91008,12 +91616,25 @@ io.on('connection', function (socket) {
   socket.on('scheduled-add', function (data) {
     var uid = socket.data && socket.data.userId;
     if (!uid || !data || !data.task) return;
+    var task = data.task;
+    var content = String(task.content || '').trim().slice(0, 2000);
+    var sendAt = Number(task.sendAt);
+    if (!content) { socket.emit('scheduled-added', { ok:false, error:'消息内容不能为空' }); return; }
+    if (!sendAt || sendAt <= Date.now() || sendAt > Date.now() + 365 * 86400000) {
+      socket.emit('scheduled-added', { ok:false, error:'发送时间不合法（需在现在起一年内）' }); return;
+    }
     if (!scheduledMessages[uid]) scheduledMessages[uid] = [];
-    data.task.id = 'sch_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6);
-    data.task.sendAt = Number(data.task.sendAt) || Date.now();
-    scheduledMessages[uid].push(data.task);
+    if (scheduledMessages[uid].length >= 50) {
+      socket.emit('scheduled-added', { ok:false, error:'定时消息已达上限（50）' }); return;
+    }
+    var rec = {
+      id: 'sch_' + Date.now().toString(36) + Math.random().toString(36).substring(2, 6),
+      target: String(task.target || ''), type: task.type === 'group' ? 'group' : 'private',
+      content: content, msgType: 'text', sendAt: sendAt
+    };
+    scheduledMessages[uid].push(rec);
     saveScheduled();
-    socket.emit('scheduled-added', { ok: true, id: data.task.id });
+    socket.emit('scheduled-added', { ok: true, id: rec.id, task: rec });
   });
 
   socket.on('scheduled-remove', function (data) {
@@ -91138,36 +91759,6 @@ io.on('connection', function (socket) {
     socket.emit('shortcuts-data', { shortcuts: customShortcuts[uid] || {} });
   });
 
-  /* ★ 修复：响应客户端的大文件按需拉取 */
-  socket.on('file-fetch', function (data, callback) {
-    try {
-      var uid = socket.data && socket.data.userId;
-      if (!uid) {
-        if (typeof callback === 'function') callback({ ok: false, error: '未登录' });
-        return;
-      }
-      if (!data || !data.fileId) {
-        if (typeof callback === 'function') callback({ ok: false, error: '参数错误' });
-        return;
-      }
-      var fileObj = _fileStoreLoad(data.fileId);
-      if (!fileObj) {
-        if (typeof callback === 'function') callback({ ok: false, error: '文件不存在或已被清理' });
-        return;
-      }
-      if (typeof callback === 'function') {
-        callback({
-          ok: true,
-          fileId: data.fileId,
-          dataUrl: fileObj.dataUrl,
-          size: fileObj.size
-        });
-      }
-    } catch (e) {
-      console.error('❌ [file-fetch] 拉取异常:', e.message);
-      if (typeof callback === 'function') callback({ ok: false, error: '服务器异常，请稍后重试' });
-    }
-  });
 
   /* ★ 修复：聊天界面音乐播放计数 */
   socket.on('music-play', function (data) {
@@ -92105,11 +92696,6 @@ io.on('connection', function (socket) {
       : getHistoryKey('private', user.id, data.targetId);
     var arr = messageHistory[key] || [];
 
-    /* ★ 修复聊天记录加载：
-       ① 内存里没有该会话时（重启后首次打开、或已被 LRU 归档），
-          不能直接回空 —— 之前会返回 0 条，客户端判定"没有更早的消息了"，
-          用户看到空白会话。改为回源读取归档末尾。
-       ② type 统一规范化，避免客户端传 'group' 以外写法时走错分支。 */
     function _emitHistory(msgs, hasMore, fromArchive) {
       var _msgsG = _stripFileDataArr(msgs || []);
       /* ★ lite 轻量版：不带分片/压缩能力，直接发精简小包(20条纯文本)，确保手表能显示 */
@@ -92117,7 +92703,11 @@ io.on('connection', function (socket) {
         var _lm = _msgsG.slice(-20).map(function (m) {
           return { msgId: m.msgId, from: m.from, to: m.to, groupId: m.groupId,
                    content: (typeof m.content === "string" ? m.content.slice(0,500) : ""),
-                   type: m.type === "voice" ? "voice" : (m.type === "image" || m.fileId) ? "image" : "text", duration: m.duration || 0, readUsers: Array.isArray(m.readUsers) ? m.readUsers.slice(0,20) : [],
+                   type: m.type || (m.fileId ? "image" : "text"), duration: m.duration || 0, readUsers: Array.isArray(m.readUsers) ? m.readUsers.slice(0,20) : [],
+                   fileName: m.fileName || "", fileData: m.fileData || "",
+                   safetyKind: m.safetyKind || "", title: m.title || "", subtitle: m.subtitle || "", body: m.body || "",
+                   voteId: m.voteId || "", question: m.question || "", options: m.options || [], results: m.results || {}, voters: m.voters || [],
+                   packetId: m.packetId || "", location: m.location || null, isSystemNotice: !!m.isSystemNotice,
                    fileId: m.fileId || "", time: m.time, mention: !!m.mention,
                    fromName: m.fromName || "", recalledByName: m.recalledByName || "",
                    originalFromName: m.originalFromName || "",
@@ -92128,7 +92718,7 @@ io.on('connection', function (socket) {
                      hasMore: !!hasMore, fromArchive: !!fromArchive });
         return;
       }
-      /* ★ 聊天记录 gzip 压缩传输：JSON→gzip→base64，客户端 DecompressionStream 解压 */
+      /* 聊天记录 gzip 压缩传输：JSON→gzip→base64，客户端 DecompressionStream 解压 */
       try {
         var _jg = Buffer.from(JSON.stringify(_msgsG), 'utf8');
         if (_jg.length > 2048) {
@@ -92428,11 +93018,20 @@ io.on('connection', function (socket) {
     if (newName === user.name) { socket.emit('rename-error', '新昵称与当前昵称相同'); return; }
 
     riskCheckRename(user.id);
+    /* ★ 改名唯一性校验：精确匹配 + 大小写不敏感冲突 + 在线用户重名 */
     var _conflict = false;
-    if (persistentUsers[newName] && persistentUsers[newName].id !== user.id) _conflict = true;
+    var _low = newName.toLowerCase();
+    for (var _pk in persistentUsers) {
+      if (!persistentUsers.hasOwnProperty(_pk)) continue;
+      var _pu = persistentUsers[_pk];
+      if (_pu && _pu.id !== user.id &&
+          (String(_pu.name || '').toLowerCase() === _low || _pk.toLowerCase() === _low)) {
+        _conflict = true; break;
+      }
+    }
     if (!_conflict) {
       userMap.forEach(function (u) {
-        if (u.id !== user.id && u.name === newName) _conflict = true;
+        if (u.id !== user.id && String(u.name || '').toLowerCase() === _low) _conflict = true;
       });
     }
     if (_conflict) { socket.emit('rename-error', '该昵称已被使用'); return; }
@@ -92488,12 +93087,23 @@ io.on('connection', function (socket) {
     log('RENAME_USER', { id: user.id, oldName: oldName, newName: newName });
   });
 
+  socket.on('sticker-list', function () {
+    var user = getUserBySocketId(socket.id);
+    if (!user) return;
+    socket.emit('sticker-updated', { stickers: persistentStickers[user.name] || [] });
+  });
+
   socket.on('sticker-upload', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user) return;
     if (!data || !data.dataUrl) return;
     if (String(data.dataUrl).length > 800000) {
       socket.emit('sticker-error', '表情包太大（请小于 500KB）');
+      return;
+    }
+    /* ★ 安全加固：仅允许图片 data URL，拒绝 SVG/HTML 等可执行内容 */
+    if (!/^data:image\/(png|jpeg|jpg|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(String(data.dataUrl))) {
+      socket.emit('sticker-error', '仅支持 PNG/JPG/GIF/WebP 表情包');
       return;
     }
     var list = persistentStickers[user.name] || [];
@@ -92520,8 +93130,6 @@ io.on('connection', function (socket) {
     socket.emit('sticker-updated', { stickers: list });
   });
 
-  /* ★ 补全：消息编辑。客户端一直在 emit 'edit-message'，但服务端此前没有 handler，
-   「编辑消息」只在本地生效、对端永远看不到。这里补齐私聊/群聊、权限与时限校验。 */
 socket.on('edit-message', function (data) {
   var uid = socket.data && socket.data.userId;
   if (!uid || !data || !data.msgId) return;
@@ -92614,7 +93222,6 @@ socket.on('edit-message', function (data) {
   try { dshAudit(me.name, 'message.edit', target.msgId, {}); } catch (e) {}
 });
 
-/* ★ 修复：服务端删除会话历史（供「清空聊天」调用，含微信支付等系统会话） */
 /* ★ 群权限设置（仅群主/管理员可改） */
 /* ★ 审计查询（socket 版，避免 HTTP 需要额外令牌） */
 socket.on('dsh-audit-get', function (d) {
@@ -92628,8 +93235,6 @@ socket.on('dsh-audit-get', function (d) {
   socket.emit('dsh-audit-data', { ok: true, entries: dshAuditList(limit) });
 });
 
-/* ★ 修复：管理面板统计「显示未登录」。HTTP /api/stats 依赖 gw_session cookie，
-   cookie 丢失/跨域/SameSite 限制时会 401。增加 socket 通道作为可靠回退。 */
 socket.on('admin-stats-get', function (d) {
   var uid = socket.data && socket.data.userId;
   var me = getUserById(uid);
@@ -92656,6 +93261,22 @@ socket.on('admin-stats-get', function (d) {
     console.error('❌ admin-stats-get 出错:', e.message);
     socket.emit('admin-stats-data', { ok: false, error: '统计生成失败: ' + e.message });
   }
+});
+
+/* ★ 安全中心：拉取当前用户的安全通知（未读数 + 列表） */
+socket.on('safety-notices-get', function (d) {
+  var uid = socket.data && socket.data.userId;
+  var me = getUserById(uid);
+  if (!me) { socket.emit('safety-notices-data', { ok:false, error:'未登录' }); return; }
+  var out = [];
+  for (var i = 0; i < safetyNotices.length; i++) {
+    var n = safetyNotices[i];
+    if (!n || String(n.userId) !== String(me.id)) continue;
+    out.push(n);
+  }
+  var unread = 0;
+  for (var j = 0; j < out.length; j++) if (!out[j].read) unread++;
+  socket.emit('safety-notices-data', { ok:true, list: out.slice(0, 100), unread: unread });
 });
 
 socket.on('group-set-perms', function (data) {
@@ -92739,7 +93360,7 @@ socket.on('clear-chat-history', function (data) {
 socket.on('private-message', function (data) {
     var fromUser = getUserBySocketId(socket.id);
     if (!fromUser || !data) return;
-    /* ★ 安全加固：data.to 缺失时原先会向 undefined 投递并污染 history；
+    /* 安全加固：data.to 缺失时原先会向 undefined 投递并污染 history；
        同时拦截「自己发给自己」以外的异常目标。 */
     if (!data.to || typeof data.to !== 'string' || !data.to.trim()) {
       socket.emit('message-rejected', {
@@ -92750,7 +93371,7 @@ socket.on('private-message', function (data) {
       return;
     }
 
-    /* ★ 好友体系：非好友不能发私聊（旧版已有消息者、系统用户自动放行） */
+    /* 好友体系：非好友不能发私聊（旧版已有消息者、系统用户自动放行） */
     var _toUserForFriend = getUserById(data.to);
     if (_toUserForFriend && !isFriend(fromUser.id, _toUserForFriend.id)) {
       socket.emit('message-rejected', {
@@ -92761,7 +93382,7 @@ socket.on('private-message', function (data) {
       return;
     }
 
-    /* ★ 账号功能限制：根据消息类型映射到具体限制项 */
+    /* 账号功能限制：根据消息类型映射到具体限制项 */
     var _restrictAction = 'message';
     if (data.type === 'file' || data.type === 'image') _restrictAction = 'file';
     else if (data.type === 'voice') _restrictAction = 'voice';
@@ -93341,11 +93962,25 @@ socket.on('private-message', function (data) {
     if (target.id === me.id || isFriend(me.id, target.id)) {
       if (typeof cb === 'function') cb({ ok:true, already:true }); return;
     }
+    /* ★ 安全加固：好友申请频率限制（每用户每分钟最多 10 次） */
+    if (!friendData._reqRate) friendData._reqRate = {};
+    var _rr = friendData._reqRate[me.id] || { ts: 0, n: 0 };
+    if (Date.now() - _rr.ts > 60000) { _rr.ts = Date.now(); _rr.n = 0; }
+    if (_rr.n >= 10) {
+      if (typeof cb === 'function') cb({ ok:false, error:'操作过于频繁，请稍后再试' });
+      return;
+    }
+    _rr.n++;
+    friendData._reqRate[me.id] = _rr;
     /* 自动同意（默认关） */
     if (friendData.autoAccept[target.id] === true) {
       addFriendPair(me.id, target.id);
       emitToUser(me.id, 'friend-added', { uid: target.id, name: target.name });
       emitToUser(target.id, 'friend-added', { uid: me.id, name: me.name });
+      var _fsAuto = friendSnapshot(me.id); _fsAuto.enabled = friendsEnabled();
+      emitToUser(me.id, 'friend-snapshot', _fsAuto);
+      var _fsTgt = friendSnapshot(target.id); _fsTgt.enabled = friendsEnabled();
+      emitToUser(target.id, 'friend-snapshot', _fsTgt);
       if (typeof cb === 'function') cb({ ok:true, autoAccepted:true });
       return;
     }
@@ -93373,8 +94008,13 @@ socket.on('private-message', function (data) {
     if (idx === -1) { if (typeof cb === 'function') cb({ ok:false, error:'申请不存在' }); return; }
     var other = getUserById(data.from);
     addFriendPair(me.id, data.from);
+    /* ★ 接受后移除该申请，避免「想加你为好友」一直残留 */
+    friendData.requests[me.id] = reqs.filter(function(x){ return !x || x.from !== data.from; });
+    saveFriends();
     if (other) {
       emitToUser(other.id, 'friend-added', { uid: me.id, name: me.name });
+      var _fsOther = friendSnapshot(other.id); _fsOther.enabled = friendsEnabled();
+      emitToUser(other.id, 'friend-snapshot', _fsOther);
     }
     var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
     emitToUser(me.id, 'friend-snapshot', _fs);
@@ -93425,6 +94065,8 @@ socket.on('private-message', function (data) {
     saveFriends();
     var _fs = friendSnapshot(me.id); _fs.enabled = friendsEnabled();
     emitToUser(me.id, 'friend-snapshot', _fs);
+    var _fsPeer = friendSnapshot(data.uid); _fsPeer.enabled = friendsEnabled();
+    emitToUser(data.uid, 'friend-snapshot', _fsPeer);
     if (typeof cb === 'function') cb({ ok:true });
   });
 
@@ -94272,6 +94914,69 @@ socket.on('accept-group-invite', function (data) {
     });
   });
 
+  socket.on('qq-file-delete', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) return;
+    var files = group.files || [];
+    var idx = -1;
+    for (var i = 0; i < files.length; i++) {
+      if (files[i] && files[i].fileName === data.fileName && (files[i].uploader === user.id || group.owner === user.id || user.isAdmin)) { idx = i; break; }
+    }
+    if (idx === -1) { socket.emit('vote-error', '文件不存在或无权删除'); return; }
+    files.splice(idx, 1);
+    saveGroups();
+    group.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) io.to(u.socketId).emit('qq-file-updated', { groupId: group.id, files: group.files });
+    });
+  });
+  socket.on('qq-album-delete', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) return;
+    var albums = group.albums || [];
+    var idx = -1;
+    for (var i = 0; i < albums.length; i++) {
+      if (albums[i] && albums[i].fileName === data.fileName && (albums[i].uploader === user.id || group.owner === user.id || user.isAdmin)) { idx = i; break; }
+    }
+    if (idx === -1) { socket.emit('vote-error', '相册图片不存在或无权删除'); return; }
+    albums.splice(idx, 1);
+    saveGroups();
+    group.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) io.to(u.socketId).emit('qq-album-updated', { groupId: group.id, albums: group.albums });
+    });
+  });
+  socket.on('qq-vote-delete', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) return;
+    var votes = group.votes || [];
+    var idx = -1;
+    for (var i = 0; i < votes.length; i++) {
+      if (votes[i] && votes[i].voteId === data.voteId && (votes[i].creator === user.id || group.owner === user.id || user.isAdmin)) { idx = i; break; }
+    }
+    if (idx === -1) { socket.emit('vote-error', '投票不存在或无权删除'); return; }
+    votes.splice(idx, 1);
+    saveGroups();
+    group.members.forEach(function (uid) {
+      var u = getUserById(uid);
+      if (u && u.online) io.to(u.socketId).emit('qq-vote-updated', { groupId: group.id, votes: group.votes });
+    });
+  });
+
+  socket.on('group-votes-get', function (data) {
+    var user = getUserBySocketId(socket.id);
+    if (!user || !data || !data.groupId) return;
+    var group = getGroupById(data.groupId);
+    if (!group || !group.members.has(user.id)) { socket.emit('qq-vote-updated', { groupId: data.groupId, votes: [] }); return; }
+    socket.emit('qq-vote-updated', { groupId: group.id, votes: group.votes || [] });
+  });
+
   socket.on('qq-vote-create', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user || !data) return;
@@ -94303,6 +95008,23 @@ socket.on('accept-group-invite', function (data) {
       var u = getUserById(uid);
       if (u && u.online) io.to(u.socketId).emit('qq-vote-updated', { groupId: group.id, votes: group.votes });
     });
+    /* ★ 投票发起后在群消息中生成投票卡片 */
+    try {
+      var _vote = group.votes[group.votes.length - 1];
+      var _vKey = getHistoryKey('group', group.id);
+      var _vMsg = {
+        msgId: generateId(), from: user.id, fromName: user.name, to: group.id,
+        content: '', time: new Date().toLocaleString('zh-CN', { hour12: false }),
+        type: 'vote', voteId: _vote.voteId, question: _vote.question,
+        options: _vote.options, results: _vote.results, voters: _vote.voters,
+        groupId: group.id, recalled: false, recalledBy: null, readUsers: []
+      };
+      saveMessage('group', _vKey, _vMsg);
+      group.members.forEach(function (uid) {
+        var u = getUserById(uid);
+        if (u && u.online) emitToUser(uid, 'group-message', _vMsg);
+      });
+    } catch (eVote) { console.warn('[vote] 投票卡片消息失败:', eVote && eVote.message); }
   });
 
   socket.on('qq-vote-submit', function (data) {
@@ -94591,34 +95313,6 @@ socket.on('accept-group-invite', function (data) {
     });
   });
 
-  socket.on('admin-set-restrictions', function (data) {
-    var admin = getUserBySocketId(socket.id);
-    if (!admin || !admin.isAdmin) { socket.emit('admin-error', '权限不足'); return; }
-    var u = getUserByName(data && data.targetName);
-    if (!u) { socket.emit('admin-error', '用户不在线或不存在'); return; }
-    var rec = persistentUsers[u.name];
-    if (!rec) { socket.emit('admin-error', '用户档案不存在'); return; }
-    if (!rec.restrictions || typeof rec.restrictions !== 'object') {
-      rec.restrictions = {};
-    }
-    var inComing = data.restrictions || {};
-    var allowed = ['message','file','voice','redpacket','call','moment','groupCreate','profile'];
-    for (var i = 0; i < allowed.length; i++) {
-      var k = allowed[i];
-      if (inComing[k]) {
-        rec.restrictions[k] = {
-          allow: inComing[k].allow !== false,
-          reason: String(inComing[k].reason || '').slice(0, 60),
-          until: Number(inComing[k].until) || 0
-        };
-      }
-    }
-    saveUsers();
-    emitToUser(u.id, 'restrictions-updated', { restrictions: rec.restrictions });
-    socket.emit('restrictions-saved', { ok: true, targetName: u.name });
-    console.log('🛡️ 管理员 ' + admin.name + ' 修改了 ' + u.name + ' 的功能限制');
-  });
-
   socket.on('admin-mute', function (data) {
     requireAdmin(socket, function () {
       var target = getUserByName(data.targetName);
@@ -94718,6 +95412,7 @@ if (!global.__roSchedHelpPrinted) {
   console.log('═══════════════════════════════════════════');
   console.log('📅 只读调度 · 使用示例');
   console.log('  readonly sched list                      查看所有规则');
+  console.log('  readonly auto on/off                      打开/关闭自动调度规则');
   console.log('  readonly sched add weekly 22:00-07:00 1,2,3,4,5 工作日夜间');
   console.log('  readonly sched add date 2026-10-01 2026-10-07 国庆假期');
   console.log('  readonly sched add once "2026-10-15 20:00" "2026-10-15 22:00" 单次维护');
@@ -95671,16 +96366,6 @@ if (!global.__roSchedHelpPrinted) {
     io.emit('music-liked', { id: m.id, likes: m.likes.slice() });
   });
 
-  socket.on('music-play', function (data) {
-    var user = getUserBySocketId(socket.id);
-    if (!user || !data || !data.id) return;
-    var idx = findMusicIndex(data.id);
-    if (idx === -1) return;
-    var m = musicList[idx];
-    m.plays = (m.plays || 0) + 1;
-    io.emit('music-played', { id: m.id, plays: m.plays });
-  });
-
   socket.on('music-update', function (data) {
     var user = getUserBySocketId(socket.id);
     if (!user || !data || !data.id) return;
@@ -96115,12 +96800,17 @@ socket.on('call-media-state', function (data) {
     var k;
     for (k in messageHistory) {
       if (!messageHistory.hasOwnProperty(k)) continue;
+      /* ★ 分类筛选：all/msg 包含全部消息；private 仅私聊；group 仅群聊 */
+      if (_scope === 'private' && k.indexOf('private_') !== 0) continue;
+      if (_scope === 'group' && k.indexOf('group_') !== 0) continue;
       if (k.indexOf('private_') === 0) {
         var rest = k.substring(8);
-        var idx = rest.indexOf('_');
-        if (idx === -1) continue;
-        var a = rest.substring(0, idx);
-        var b = rest.substring(idx + 1);
+        /* ★ 修复 UID 含 '_' 时按固定长度切分，避免错解 */
+        var a, b;
+        if (rest.indexOf(user.id + '_') === 0) { a = user.id; b = rest.substring(user.id.length + 1); }
+        else if (rest.lastIndexOf('_' + user.id) === rest.length - user.id.length - 1) {
+          a = rest.substring(0, rest.length - user.id.length - 1); b = user.id;
+        } else continue;
         if (a !== user.id && b !== user.id) continue;
         var peerId = (a === user.id) ? b : a;
         var peer = getUserById(peerId);
@@ -96175,11 +96865,14 @@ socket.on('call-media-state', function (data) {
     }
 
     /* ★ 增强：同时搜联系人 / 群组 / 文件，并带 ts 供客户端排序与分组 */
-    if (_scope === 'all' || _scope === 'user') {
+    /* ★ 分类结果：msg 仅消息；private 私聊消息+联系人；group 群聊消息+群；all 全部 */
+    if (_scope !== 'msg') {
+      var _wantUsers = (_scope === 'all' || _scope === 'user' || _scope === 'private');
+      var _wantGroups = (_scope === 'all' || _scope === 'user' || _scope === 'group');
       var _uSeen = Object.create(null);
       /* ★ 修复：persistentUsers 的键是「用户名」，不是 id。原代码把键当 id 用，
          导致 targetId 传的是用户名 → 点击无法打开会话，且 _uid===user.id 永不成立。 */
-      for (var _pkey in persistentUsers) {
+      for (var _pkey in (_wantUsers ? persistentUsers : {})) {
         if (!persistentUsers.hasOwnProperty(_pkey)) continue;
         var _u = persistentUsers[_pkey];
         if (!_u) continue;
@@ -96200,7 +96893,7 @@ socket.on('call-media-state', function (data) {
       }
       for (var _gi = 0; _gi < myKeys.length; _gi++) {
         var _gk = myKeys[_gi];
-        if (_gk.type !== 'group') continue;
+        if (_gk.type !== 'group' || !_wantGroups) continue;
         var _gName = String(_gk.chatName || '');
         if (_gName.toLowerCase().indexOf(qLow) === -1) continue;
         results.push({
@@ -96294,6 +96987,7 @@ socket.on('call-media-state', function (data) {
       reporterId: user.id,
       reporterName: user.name,
       targetUserId: targetUserId,
+      targetId: targetUserId, /* ★ 兼容字段：旧数据/其他端读取 targetId */
       targetName: targetName,
       targetType: targetType,
       msgId: msgId,
@@ -99107,6 +99801,7 @@ if (typeof config.readonlyAutoEnabled !== 'boolean') config.readonlyAutoEnabled 
       console.log('');
       console.log('📅 只读调度命令：');
       console.log('  readonly sched list');
+      console.log('  readonly auto on | off  打开/关闭自动调度（规则保留）');
       console.log('  readonly sched add weekly 22:00-07:00 1,2,3,4,5 工作日夜间');
       console.log('      星期：0=周日 1=周一 ... 6=周六（逗号分隔）');
       console.log('  readonly sched add date 2026-10-01 2026-10-07 国庆假期');
@@ -99660,11 +100355,6 @@ if (typeof config.readonlyAutoEnabled !== 'boolean') config.readonlyAutoEnabled 
   return false;
 }
 
-
-/* ==================================================================
-   ★ DSH 通话修复 / P2 业务 / P3 发现
-   ================================================================== */
-
 /* ---- 通话 ICE 配置（局域网优先 + 可选 TURN）----
    优先级：DSH_ICE_SERVERS(JSON 完整覆盖) > DSH_TURN_*(中继) > DSH_STUN_*(探测) > 局域网直连
    局域网直连不需要任何 STUN/TURN，host candidate 即可互通。
@@ -99696,11 +100386,7 @@ function dshIceServers() {
   return out;
 }
 
-/* ---- P2 通话：局域网可用的 ICE 配置 ----
-   根因：原 CALL_ICE_SERVERS 只有公网 Google STUN；局域网无外网时
-   ICE 收集超时，通话永远连不上。这里改为「局域网优先」：
-   仅用 stun 做本机候选即可（同一网段 host candidate 直连），
-   并支持环境变量 DSH_TURN_URL / DSH_TURN_USER / DSH_TURN_CRED 注入中继。 */
+/* ---- 通话：局域网可用的 ICE 配置 ---- */
 function dshIceConfig() {
   const ice = dshIceServers();
   const hasTurn = ice.some(function (s) {
@@ -99721,7 +100407,7 @@ function dshIceConfig() {
       : '局域网直连模式。跨网段通话需配置 DSH_TURN_URL'
   };
 }
-/* ---- P2 通话：服务端会话状态机（回铃超时、多方、屏幕共享、质量统计） ---- */
+/* ---- 通话：服务端会话状态机（回铃超时、多方、屏幕共享、质量统计） ---- */
 function dshCallStart(callId, callerId, calleeId, type, peerIds) {
   const s = {
     id: callId, caller: callerId, callee: calleeId, type: type || 'voice',
@@ -99826,7 +100512,7 @@ function dshCallLogList(userId, limit) {
   return out;
 }
 
-/* ---- P2 离线消息队列 ---- */
+/* ---- 离线消息队列 ---- */
 function dshQueueOffline(userId, event, payload) {
   if (!dshT('enableOfflineQueue')) return;
   const q = DSH.offlineQueue[userId] || (DSH.offlineQueue[userId] = []);
@@ -99848,7 +100534,7 @@ function dshFlushOffline(userId, socket) {
   return n;
 }
 
-/* ---- P2 群公告 / 待办 / @all ---- */
+/* ---- 群公告 / 待办 / @all ---- */
 function dshGroupMeta(groupId) {
   return DSH.groupMeta[groupId] || (DSH.groupMeta[groupId] = {
     announcements: [], todos: [], pinned: [], updatedAt: 0
@@ -99862,7 +100548,7 @@ function dshGroupBroadcast(groupId, event, data) {
   } catch (e) {}
 }
 
-/* ---- P2 多端同步 ---- */
+/* ---- 多端同步 ---- */
 function dshSyncToUser(userId, event, data, excludeSocketId) {
   if (!dshT('enableMultiDeviceSync')) return;
   DSH.metrics.syncEvents++;
@@ -99875,7 +100561,7 @@ function dshSyncToUser(userId, event, data, excludeSocketId) {
   } catch (e) {}
 }
 
-/* ---- P1 登录防爆破（HTTP + socket 双通道） ---- */
+/* ---- 登录防爆破（HTTP + socket 双通道） ---- */
 function dshLoginFailKey(ip, name) { return String(ip || '') + '|' + String(name || '').toLowerCase(); }
 function dshLoginBlocked(ip, name) {
   const k = dshLoginFailKey(ip, name);
@@ -99906,7 +100592,7 @@ app.post('/api/auth/check-lock', DSH_JSON, function (req, res) {
   res.json(Object.assign({ ok: true }, dshLoginBlocked(ip, b.name)));
 });
 
-/* ---- P3 Redis Adapter 抽象（可选，未安装依赖时安全降级） ---- */
+/* ---- Redis Adapter 抽象（可选，未安装依赖时安全降级） ---- */
 function dshInitRedisAdapter() {
   if (!dshT('enableRedisAdapter')) {
     dshLog('info', 'redis.adapter.skipped', { reason: 'disabled' });
@@ -99930,7 +100616,7 @@ function dshInitRedisAdapter() {
   }
 }
 
-/* ---- P3 mDNS 局域网发现（UDP 组播，纯 Node dgram，无新依赖） ---- */
+/* ---- mDNS 局域网发现（UDP 组播，纯 Node dgram，无新依赖） ---- */
 function dshInitDiscovery() {
   if (!dshT('enableMdns')) return;
   try {
@@ -99962,7 +100648,7 @@ function dshInitDiscovery() {
   } catch (e) { dshLog('warn', 'mdns.failed', { error: e.message }); }
 }
 
-/* ---- P2 收藏标签 / 配额展示 / 状态快照 ---- */
+/* ---- 收藏标签 / 配额展示 / 状态快照 ---- */
 function dshUserSnapshot(userId) {
   const usage = userUploadQuota[userId] || 0;
   return {
@@ -101916,8 +102602,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
       console.log([
         '',
         '╔══════════════════════════════════════════════════════════╗',
-        '║  LAN-Chat 命令行中心 · 全部命令均支持 help 中的写法          ║',
-        '║  提示：只读模式下仅允许查看类命令；friends on|off 仅命令行    ║',
+        '║                  help·全部命令均支持 help 中的写法          ║',
         '╚══════════════════════════════════════════════════════════╝',
         '',
         '【用户管理】',
@@ -101961,7 +102646,6 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '                              例: overlay 5 / overlay 30 / overlay 5m / overlay off',
         '  save on | save off        - 开启/关闭聊天记录持久化',
         '  history                   - 查看聊天记录统计',
-        '  （节日福利系统已移除）',
         '',
         '【消息审核】',
         '  moderation                - 查看审核系统状态与帮助',
@@ -102020,6 +102704,7 @@ console.log('              tailscale [serve|off]  免费固定域名 + 可信 HT
         '',
         '【只读模式与调度】',
         '  readonly on | off         - 开启 / 关闭只读模式（写操作 / API / 下载 / 音乐全禁）',
+        '  readonly auto on/off           - 开启/关闭规则只读',
         '  readonly status           - 查看当前只读状态（含调度规则概览）',
         '  readonly reset-login      - 清空只读模式下单 IP 登录限流计数',
         '  readonly sched list                     - 查看所有调度规则',
